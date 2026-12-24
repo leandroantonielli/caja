@@ -13,7 +13,18 @@ import {
   type Account,
   type Movement,
 } from "@/lib/cashflow/model";
-import { formUrlFromLink, loadWorkbook, spreadsheetIdFromLink, type MonthSnap } from "@/lib/cashflow/sheet-public";
+import { CajaCharts } from "@/components/caja-charts";
+import {
+  formUrlFromLink,
+  loadBalance,
+  loadWorkbook,
+  pushSaldos,
+  SAVE_SCRIPT,
+  scriptUrlOk,
+  SHEET_LABELS,
+  spreadsheetIdFromLink,
+  type MonthSnap,
+} from "@/lib/cashflow/sheet-public";
 import { useCashStore } from "@/lib/cashflow/store";
 
 type Tab = "saldos" | "gastos" | "mes";
@@ -29,21 +40,25 @@ export function CajaApp() {
   const lastPullAt = useCashStore((state) => state.lastPullAt);
   const sheetLink = useCashStore((state) => state.sheetLink);
   const formLink = useCashStore((state) => state.formLink);
+  const scriptUrl = useCashStore((state) => state.scriptUrl);
   const snapshots = useCashStore((state) => state.snapshots);
   const balanceMonth = useCashStore((state) => state.balanceMonth);
   const setBalance = useCashStore((state) => state.setBalance);
   const setMovements = useCashStore((state) => state.setMovements);
   const setSheetLink = useCashStore((state) => state.setSheetLink);
   const setFormLink = useCashStore((state) => state.setFormLink);
+  const setScriptUrl = useCashStore((state) => state.setScriptUrl);
   const applySheet = useCashStore((state) => state.applySheet);
   const selectBalanceMonth = useCashStore((state) => state.selectBalanceMonth);
+  const replaceSnapshot = useCashStore((state) => state.replaceSnapshot);
 
   const [tab, setTab] = useState<Tab>("saldos");
   const [editing, setEditing] = useState<Account | null>(null);
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"pull" | "push" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [month, setMonth] = useState<string>("");
+  const [showScript, setShowScript] = useState(false);
 
   const cash = ACCOUNTS.filter((account) => account.kind === "cash");
   const cards = ACCOUNTS.filter((account) => account.kind === "card");
@@ -67,6 +82,20 @@ export function CajaApp() {
     const keys = [...new Set(movements.map((movement) => monthKey(movement.at)))].sort().reverse();
     return keys;
   }, [movements]);
+  const chartAccounts = cash
+    .map((account) => ({ id: account.id, name: account.name, amount: amountOf(balances, account.id) ?? 0 }))
+    .filter((account) => account.amount > 0);
+  const chartMonth = balanceMonth || months[0] || "";
+  const chartGastos = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const movement of movements) {
+      if (!chartMonth || monthKey(movement.at) !== chartMonth || movement.valor >= 0) continue;
+      totals.set(movement.tipo, (totals.get(movement.tipo) ?? 0) + -movement.valor);
+    }
+    return [...totals.entries()]
+      .map(([name, amount]) => ({ name, amount }))
+      .sort((a, b) => b.amount - a.amount);
+  }, [movements, chartMonth]);
 
   useEffect(() => {
     if (!month && months[0]) setMonth(months[0]);
@@ -79,7 +108,7 @@ export function CajaApp() {
   }, [editing, balances]);
 
   async function onPull() {
-    setBusy(true);
+    setBusy("pull");
     setNotice(null);
     try {
       const id = spreadsheetIdFromLink(sheetLink);
@@ -102,7 +131,48 @@ export function CajaApp() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "No pude traer los movimientos.");
     } finally {
-      setBusy(false);
+      setBusy(null);
+    }
+  }
+
+  async function onPush() {
+    const snap = snapshots.find((item) => item.key === balanceMonth) ?? snapshots[0];
+    if (!snap) {
+      setNotice("Primero traé el Sheet, así sé en qué pestaña guardar.");
+      return;
+    }
+    const endpoint = scriptUrlOk(scriptUrl);
+    if (!endpoint) {
+      setShowScript(true);
+      setNotice("Para escribir el Sheet hace falta pegar la URL del script, una sola vez.");
+      return;
+    }
+    const rows = Object.entries(SHEET_LABELS)
+      .map(([id, name]) => ({ name, amount: amountOf(balances, id) }))
+      .filter((row): row is { name: string; amount: number } => typeof row.amount === "number");
+    if (rows.length === 0) {
+      setNotice("No hay saldos cargados para guardar.");
+      return;
+    }
+    setBusy("push");
+    setNotice(null);
+    try {
+      const id = spreadsheetIdFromLink(sheetLink);
+      const result = await pushSaldos(endpoint, snap.tab, rows);
+      if (!result.ok) {
+        setNotice(result.error || "El script no pudo escribir.");
+        return;
+      }
+      if (id) {
+        const fresh = await loadBalance(id, snap.tab, snap.key);
+        if (fresh) replaceSnapshot(fresh);
+      }
+      const skipped = result.skipped.length ? ` Dejé la fórmula de ${result.skipped.join(", ")}.` : "";
+      setNotice(`Guardé los saldos en ${snap.tab}.${skipped} Plata actual se recalcula en el Sheet.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "No pude guardar en el Sheet.");
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -161,16 +231,24 @@ export function CajaApp() {
           snaps={snapshots}
           balanceMonth={balanceMonth}
           onBalanceMonth={selectBalanceMonth}
+          chartAccounts={chartAccounts}
+          chartGastos={chartGastos}
+          chartMonth={chartMonth}
           actions={
             <SheetLink
               sheetLink={sheetLink}
               formLink={formLink}
+              scriptUrl={scriptUrl}
+              showScript={showScript}
               busy={busy}
               notice={notice}
               lastPullAt={lastPullAt}
               onSheetLink={setSheetLink}
               onFormLink={setFormLink}
+              onScriptUrl={setScriptUrl}
+              onShowScript={setShowScript}
               onPull={onPull}
+              onPush={onPush}
             />
           }
         />
@@ -266,21 +344,31 @@ export function CajaApp() {
 function SheetLink({
   sheetLink,
   formLink,
+  scriptUrl,
+  showScript,
   busy,
   notice,
   lastPullAt,
   onSheetLink,
   onFormLink,
+  onScriptUrl,
+  onShowScript,
   onPull,
+  onPush,
 }: {
   sheetLink: string;
   formLink: string;
-  busy: boolean;
+  scriptUrl: string;
+  showScript: boolean;
+  busy: "pull" | "push" | null;
   notice: string | null;
   lastPullAt: string | null;
   onSheetLink: (value: string) => void;
   onFormLink: (value: string) => void;
+  onScriptUrl: (value: string) => void;
+  onShowScript: (open: boolean) => void;
   onPull: () => void;
+  onPush: () => void;
 }) {
   return (
     <div className="mt-4 rounded-xl border border-line bg-surface px-4 py-4">
@@ -298,18 +386,53 @@ function SheetLink({
         placeholder="https://docs.google.com/spreadsheets/d/…"
         className="mt-2 h-12 w-full rounded-md border border-line bg-bg px-3 text-sm text-fg outline-none focus:ring-2 focus:ring-accent"
       />
-      <button
-        type="button"
-        className="press mt-2 inline-flex h-12 w-full items-center justify-center gap-2 rounded-md bg-accent text-sm font-medium text-accent-fg disabled:opacity-50"
-        onClick={onPull}
-        disabled={busy}
-      >
-        <RefreshCw className="size-4" aria-hidden="true" />
-        {busy ? "Trayendo…" : "Traer gastos"}
-      </button>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          className="press inline-flex h-12 items-center justify-center gap-2 rounded-md border border-line text-sm font-medium text-fg disabled:opacity-50"
+          onClick={onPull}
+          disabled={busy != null}
+        >
+          <RefreshCw className="size-4" aria-hidden="true" />
+          {busy === "pull" ? "Trayendo…" : "Traer"}
+        </button>
+        <button
+          type="button"
+          className="press inline-flex h-12 items-center justify-center rounded-md bg-accent text-sm font-medium text-accent-fg disabled:opacity-50"
+          onClick={onPush}
+          disabled={busy != null}
+        >
+          {busy === "push" ? "Guardando…" : "Guardar saldos"}
+        </button>
+      </div>
       <p className="mt-3 text-xs text-faint">
-        El link se guarda en este teléfono. Trae los gastos de Respuestas y de cada mes, y los saldos de H14:I26. El archivo tiene que estar compartido como «cualquiera con el enlace puede ver».
+        Traer lee gastos y saldos. Guardar escribe en la pestaña del mes que estás viendo. Plata actual y Diferencia no se tocan: se recalculan.
       </p>
+      <details className="mt-3" open={showScript} onToggle={(event) => onShowScript(event.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-medium text-fg">URL para poder guardar</summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-faint">
+          <li>En el Sheet: Extensiones, Apps Script. Borrá lo que haya y pegá el script.</li>
+          <li>Implementar, Nueva implementación, Aplicación web. Ejecutar como vos. Quién tiene acceso: Cualquier persona.</li>
+          <li>Copiá la URL que termina en /exec y pegala acá. Queda solo en este teléfono.</li>
+        </ol>
+        <textarea
+          readOnly
+          value={SAVE_SCRIPT}
+          rows={6}
+          className="mt-2 w-full rounded-md border border-line bg-bg p-2 text-xs text-muted"
+          aria-label="Script para pegar en Google"
+        />
+        <input
+          value={scriptUrl}
+          onChange={(event) => onScriptUrl(event.target.value)}
+          inputMode="url"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          placeholder="https://script.google.com/macros/s/…/exec"
+          className="mt-2 h-12 w-full rounded-md border border-line bg-bg px-3 text-sm text-fg outline-none focus:ring-2 focus:ring-accent"
+        />
+      </details>
       <label className="mt-4 block text-sm font-medium text-fg" htmlFor="form-link">
         Link del Form, si querés cargar gastos
       </label>
@@ -371,6 +494,9 @@ function Saldos({
   snaps,
   balanceMonth,
   onBalanceMonth,
+  chartAccounts,
+  chartGastos,
+  chartMonth,
   onEdit,
   actions,
 }: {
@@ -388,6 +514,9 @@ function Saldos({
   snaps: MonthSnap[];
   balanceMonth: string | null;
   onBalanceMonth: (key: string) => void;
+  chartAccounts: { id: string; name: string; amount: number }[];
+  chartGastos: { name: string; amount: number }[];
+  chartMonth: string;
   onEdit: (account: Account) => void;
   actions: ReactNode;
 }) {
@@ -436,6 +565,7 @@ function Saldos({
           </p>
         ) : null}
       </div>
+      <CajaCharts accounts={chartAccounts} gastos={chartGastos} monthName={chartMonth ? monthLabel(chartMonth) : "del mes"} />
       {actions}
 
       <AccountGroup title="Cuentas" accounts={cash} balances={balances} currency="ARS" onEdit={onEdit} />

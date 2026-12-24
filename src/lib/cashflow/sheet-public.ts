@@ -228,3 +228,98 @@ export async function loadWorkbook(spreadsheetId: string): Promise<{ movements: 
   snaps.sort((a, b) => (a.key < b.key ? 1 : -1));
   return { movements: dedupeMovements([...movementsFromTable(respuestas), ...extras]), snaps };
 }
+
+export const SHEET_LABELS: Record<string, string> = {
+  cocos: "Cocos",
+  lemon: "Lemon",
+  mp: "MP",
+  efectivo: "Efectivo",
+  ciudad: "Ciudad",
+  brubank: "Brubank",
+  carrefour: "Carrefour banco",
+  ppay: "Personal pay",
+  uala: "Uala",
+  lb: "LB finanzas",
+  ripio: "Ripio",
+};
+
+export const SAVE_SCRIPT = `function doGet(e) {
+  var cb = e.parameter.callback || "cb";
+  var out = { ok: false, skipped: [] };
+  try {
+    var body = JSON.parse(e.parameter.data);
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(body.tab);
+    if (!sheet) throw new Error("No está la pestaña " + body.tab);
+    var range = sheet.getRange("H16:I27");
+    var names = range.getValues();
+    var formulas = range.getFormulas();
+    (body.rows || []).forEach(function (row) {
+      var wanted = String(row.name || "").trim().toLowerCase();
+      for (var i = 0; i < names.length; i++) {
+        if (String(names[i][0] || "").trim().toLowerCase() !== wanted) continue;
+        if (formulas[i][1]) out.skipped.push(String(names[i][0]));
+        else range.getCell(i + 1, 2).setValue(row.amount);
+      }
+    });
+    out.ok = true;
+  } catch (err) {
+    out.error = String(err);
+  }
+  return ContentService.createTextOutput(cb + "(" + JSON.stringify(out) + ")").setMimeType(ContentService.MimeType.JAVASCRIPT);
+}`;
+
+export function scriptUrlOk(input: string): string | null {
+  const text = input.trim();
+  try {
+    const url = new URL(text);
+    if (url.protocol !== "https:" || url.hostname !== "script.google.com") return null;
+    if (!url.pathname.includes("/macros/s/") || !url.pathname.endsWith("/exec")) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+export async function loadBalance(spreadsheetId: string, tab: string, key: string): Promise<MonthSnap | null> {
+  const rows = await loadGviz(spreadsheetId, tab, "H14:I26", false);
+  if (!rows) return null;
+  const parsed = parseBalanceBlock(rows);
+  if (parsed.plataActual == null && Object.keys(parsed.amounts).length === 0) return null;
+  return { key, tab, ...parsed };
+}
+
+export function pushSaldos(
+  scriptUrl: string,
+  tab: string,
+  rows: { name: string; amount: number }[],
+): Promise<{ ok: boolean; skipped: string[]; error?: string }> {
+  return new Promise((resolve, reject) => {
+    const callback = `cajaPush_${Math.random().toString(36).slice(2)}`;
+    const host = window as unknown as Record<string, (data: { ok?: boolean; skipped?: string[]; error?: string }) => void>;
+    const script = document.createElement("script");
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      reject(new Error("El script no respondió. La implementación tiene que ser «Cualquier persona» y la URL terminar en /exec."));
+    }, 20000);
+
+    function cleanup() {
+      window.clearTimeout(timeout);
+      script.remove();
+      delete host[callback];
+    }
+
+    host[callback] = (data) => {
+      cleanup();
+      resolve({ ok: Boolean(data?.ok), skipped: data?.skipped ?? [], error: data?.error });
+    };
+    script.onerror = () => {
+      cleanup();
+      reject(new Error("No pude llamar al script. Revisá la URL."));
+    };
+    const url = new URL(scriptUrl);
+    url.searchParams.set("callback", callback);
+    url.searchParams.set("data", JSON.stringify({ tab, rows }));
+    script.src = url.toString();
+    document.head.appendChild(script);
+  });
+}

@@ -11,12 +11,15 @@ type CashState = {
   lastPullAt: string | null;
   sheetLink: string;
   formLink: string;
+  scriptUrl: string;
   setBalance: (id: string, amount: number | null) => void;
   setMovements: (movements: Movement[], pulledAt: string) => void;
   setSheetLink: (sheetLink: string) => void;
   setFormLink: (formLink: string) => void;
+  setScriptUrl: (scriptUrl: string) => void;
   applySheet: (movements: Movement[], snapshots: MonthSnap[], pulledAt: string) => void;
   selectBalanceMonth: (key: string) => void;
+  replaceSnapshot: (snap: MonthSnap) => void;
 };
 
 function withSnapshot(
@@ -46,6 +49,7 @@ export const useCashStore = create<CashState>()(
       lastPullAt: null,
       sheetLink: "",
       formLink: "",
+      scriptUrl: "",
       setBalance: (id, amount) =>
         set((state) => ({
           balances: {
@@ -56,6 +60,7 @@ export const useCashStore = create<CashState>()(
       setMovements: (movements, pulledAt) => set({ movements, lastPullAt: pulledAt }),
       setSheetLink: (sheetLink) => set({ sheetLink }),
       setFormLink: (formLink) => set({ formLink }),
+      setScriptUrl: (scriptUrl) => set({ scriptUrl }),
       applySheet: (movements, snapshots, pulledAt) =>
         set((state) => {
           const balanceMonth = snapshots[0]?.key ?? null;
@@ -72,6 +77,17 @@ export const useCashStore = create<CashState>()(
           balanceMonth: key,
           balances: withSnapshot(state.balances, state.snapshots, key),
         })),
+      replaceSnapshot: (snap) =>
+        set((state) => {
+          const exists = state.snapshots.some((item) => item.key === snap.key);
+          const snapshots = exists
+            ? state.snapshots.map((item) => (item.key === snap.key ? snap : item))
+            : [snap, ...state.snapshots].sort((a, b) => (a.key < b.key ? 1 : -1));
+          return {
+            snapshots,
+            balances: state.balanceMonth === snap.key ? withSnapshot(state.balances, snapshots, snap.key) : state.balances,
+          };
+        }),
     }),
     { name: "caja-cashflow-v1" },
   ),
