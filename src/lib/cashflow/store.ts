@@ -1,10 +1,13 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { Balance, Movement } from "./model";
+import type { MonthSnap } from "./sheet-public";
 
 type CashState = {
   balances: Record<string, Balance>;
   movements: Movement[];
+  snapshots: MonthSnap[];
+  balanceMonth: string | null;
   lastPullAt: string | null;
   sheetLink: string;
   formLink: string;
@@ -12,13 +15,34 @@ type CashState = {
   setMovements: (movements: Movement[], pulledAt: string) => void;
   setSheetLink: (sheetLink: string) => void;
   setFormLink: (formLink: string) => void;
+  applySheet: (movements: Movement[], snapshots: MonthSnap[], pulledAt: string) => void;
+  selectBalanceMonth: (key: string) => void;
 };
+
+function withSnapshot(
+  balances: Record<string, Balance>,
+  snapshots: MonthSnap[],
+  key: string | null,
+): Record<string, Balance> {
+  const snap = snapshots.find((item) => item.key === key) ?? snapshots[0];
+  if (!snap) return balances;
+  const ids = [...new Set(snapshots.flatMap((item) => Object.keys(item.amounts)))];
+  const next = { ...balances };
+  const updatedAt = new Date().toISOString();
+  for (const id of ids) {
+    const amount = snap.amounts[id];
+    next[id] = { amount: typeof amount === "number" ? amount : null, updatedAt };
+  }
+  return next;
+}
 
 export const useCashStore = create<CashState>()(
   persist(
     (set) => ({
       balances: {},
       movements: [],
+      snapshots: [],
+      balanceMonth: null,
       lastPullAt: null,
       sheetLink: "",
       formLink: "",
@@ -32,6 +56,22 @@ export const useCashStore = create<CashState>()(
       setMovements: (movements, pulledAt) => set({ movements, lastPullAt: pulledAt }),
       setSheetLink: (sheetLink) => set({ sheetLink }),
       setFormLink: (formLink) => set({ formLink }),
+      applySheet: (movements, snapshots, pulledAt) =>
+        set((state) => {
+          const balanceMonth = snapshots[0]?.key ?? null;
+          return {
+            movements,
+            snapshots,
+            balanceMonth,
+            lastPullAt: pulledAt,
+            balances: withSnapshot(state.balances, snapshots, balanceMonth),
+          };
+        }),
+      selectBalanceMonth: (key) =>
+        set((state) => ({
+          balanceMonth: key,
+          balances: withSnapshot(state.balances, state.snapshots, key),
+        })),
     }),
     { name: "caja-cashflow-v1" },
   ),

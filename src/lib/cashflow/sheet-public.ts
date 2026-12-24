@@ -1,19 +1,11 @@
+import { ACCOUNTS, movementsFromTable, norm, parseAmount, parseStamp, type Movement } from "./model";
+
 type GvizCell = { v?: unknown; f?: string } | null;
 type GvizPayload = {
   status?: string;
   table?: {
     cols: { label?: string }[];
     rows: { c: GvizCell[] | null }[];
-  };
-};
-
-type GvizWindow = Window & {
-  google?: {
-    visualization?: {
-      Query?: {
-        setResponse?: (data: GvizPayload) => void;
-      };
-    };
   };
 };
 
@@ -54,50 +46,185 @@ function cellText(cell: GvizCell): string {
   return "";
 }
 
-export function gvizToRows(payload: GvizPayload): string[][] {
+export function gvizToRows(payload: GvizPayload, withLabels = true): string[][] {
   const table = payload.table;
   if (!table) return [];
-  const header = table.cols.map((col) => col.label ?? "");
   const body = table.rows.map((row) => (row.c ?? []).map((cell) => cellText(cell)));
+  if (!withLabels) return body;
+  const header = table.cols.map((col) => col.label ?? "");
+  if (header.every((cell) => !cell.trim())) return body;
   return [header, ...body];
 }
 
-export function loadRespuestas(spreadsheetId: string): Promise<string[][]> {
-  return new Promise((resolve, reject) => {
-    const host = window as GvizWindow;
-    const previous = host.google?.visualization?.Query?.setResponse;
+const SHORT_MONTHS: [number, string][] = [
+  [1, "Ene"],
+  [2, "Feb"],
+  [3, "Mar"],
+  [4, "Abr"],
+  [5, "May"],
+  [6, "Jun"],
+  [7, "Jul"],
+  [8, "Ago"],
+  [9, "Sep"],
+  [10, "Oct"],
+  [11, "Nov"],
+  [12, "Dic"],
+];
+
+const LONG_2025 = ["Enero25", "Feb25", "Mar25", "Abr25", "May25", "Jun25", "Jul25", "Ago25", "Sept25", "Oct25", "Nov25", "Dic25"];
+
+export type MonthTab = { tab: string; key: string };
+
+export function monthTabs(now = new Date()): MonthTab[] {
+  const tabs: MonthTab[] = [];
+  const push = (tab: string, year: number, month: number) => {
+    tabs.push({ tab, key: `${year}-${String(month).padStart(2, "0")}` });
+  };
+  LONG_2025.forEach((tab, index) => push(tab, 2025, index + 1));
+  for (const year of [2026, 2027]) {
+    const last = year === now.getFullYear() ? now.getMonth() + 2 : year < now.getFullYear() ? 12 : 1;
+    for (const [month, name] of SHORT_MONTHS) {
+      if (year > now.getFullYear() && month > last) continue;
+      if (year === now.getFullYear() && month > last) continue;
+      push(`${name}${String(year).slice(2)}`, year, month);
+    }
+  }
+  return tabs;
+}
+
+export type MonthSnap = {
+  key: string;
+  tab: string;
+  diferencia: number | null;
+  plataActual: number | null;
+  amounts: Record<string, number>;
+};
+
+export function parseBalanceBlock(rows: string[][]): Pick<MonthSnap, "diferencia" | "plataActual" | "amounts"> {
+  let diferencia: number | null = null;
+  let plataActual: number | null = null;
+  const amounts: Record<string, number> = {};
+  for (const row of rows) {
+    const name = norm(row[0] ?? "");
+    if (!name) continue;
+    const amount = parseAmount(row[1] ?? "");
+    if (name.startsWith("diferencia")) {
+      diferencia = amount;
+      continue;
+    }
+    if (name.startsWith("plata actual")) {
+      plataActual = amount;
+      continue;
+    }
+    const account = ACCOUNTS.find(
+      (item) => item.kind === "cash" && item.aliases.some((alias) => alias === name),
+    );
+    if (account && amount != null) amounts[account.id] = amount;
+  }
+  return { diferencia, plataActual, amounts };
+}
+
+export function movementsFromLoose(rows: string[][]): Movement[] {
+  const out: Movement[] = [];
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    const at = parseStamp(row[0] ?? "");
+    const tipo = (row[1] ?? "").trim();
+    const detalle = (row[2] ?? "").trim();
+    const valor = parseAmount(row[3] ?? "");
+    const medio = (row[4] ?? "").trim();
+    if (!at || !tipo || valor == null) continue;
+    if (norm(tipo).includes("tipo de gasto")) continue;
+    out.push({
+      id: `${at.toISOString()}-${index}-${norm(medio)}-${norm(detalle)}`,
+      at: at.toISOString(),
+      tipo,
+      detalle,
+      valor,
+      medio,
+      usd: null,
+    });
+  }
+  return out;
+}
+
+export function dedupeMovements(list: Movement[]): Movement[] {
+  const seen = new Set<string>();
+  const out: Movement[] = [];
+  for (const movement of list) {
+    const key = [movement.at, norm(movement.tipo), norm(movement.detalle), movement.valor, norm(movement.medio)].join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(movement);
+  }
+  return out;
+}
+
+function loadGviz(spreadsheetId: string, sheet: string, range: string, withLabels: boolean): Promise<string[][] | null> {
+  return new Promise((resolve) => {
+    const callback = `cajaGviz_${Math.random().toString(36).slice(2)}`;
+    const host = window as unknown as Record<string, (data: GvizPayload) => void>;
     const script = document.createElement("script");
     const timeout = window.setTimeout(() => {
       cleanup();
-      reject(
-        new Error(
-          "El Sheet no respondió. Compartilo como «cualquiera con el enlace puede ver» y volvé a intentar.",
-        ),
-      );
-    }, 20000);
+      resolve(null);
+    }, 12000);
 
     function cleanup() {
       window.clearTimeout(timeout);
       script.remove();
-      if (host.google?.visualization?.Query) host.google.visualization.Query.setResponse = previous;
+      delete host[callback];
     }
 
-    host.google = host.google ?? {};
-    host.google.visualization = host.google.visualization ?? {};
-    host.google.visualization.Query = host.google.visualization.Query ?? {};
-    host.google.visualization.Query.setResponse = (data) => {
+    host[callback] = (data) => {
       cleanup();
-      if (data?.status !== "ok") {
-        reject(new Error("No pude leer la pestaña Respuestas. Revisá que exista y que el link sea de ese archivo."));
+      if (!data || data.status !== "ok") {
+        resolve(null);
         return;
       }
-      resolve(gvizToRows(data));
+      resolve(gvizToRows(data, withLabels));
     };
     script.onerror = () => {
       cleanup();
-      reject(new Error("No pude abrir el Sheet. Revisá el link."));
+      resolve(null);
     };
-    script.src = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent("Respuestas")}&headers=1`;
+    const tqx = encodeURIComponent(`out:json;responseHandler:${callback}`);
+    script.src = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=${tqx}&sheet=${encodeURIComponent(sheet)}&headers=${withLabels ? 1 : 0}&range=${encodeURIComponent(range)}`;
     document.head.appendChild(script);
   });
+}
+
+export async function loadWorkbook(spreadsheetId: string): Promise<{ movements: Movement[]; snaps: MonthSnap[] }> {
+  const respuestas = await loadGviz(spreadsheetId, "Respuestas", "A1:F1500", true);
+  if (!respuestas) {
+    throw new Error(
+      "No pude leer Respuestas. El Sheet tiene que estar compartido como «cualquiera con el enlace puede ver».",
+    );
+  }
+  const extras: Movement[] = [];
+  const snaps: MonthSnap[] = [];
+  const tabs = monthTabs();
+  for (let index = 0; index < tabs.length; index += 4) {
+    const batch = tabs.slice(index, index + 4);
+    const found = await Promise.all(
+      batch.map(async (tab) => {
+        const [balanceRows, expenseRows] = await Promise.all([
+          loadGviz(spreadsheetId, tab.tab, "H14:I26", false),
+          loadGviz(spreadsheetId, tab.tab, "A30:F800", false),
+        ]);
+        return { tab, balanceRows, expenseRows };
+      }),
+    );
+    for (const item of found) {
+      if (item.balanceRows) {
+        const parsed = parseBalanceBlock(item.balanceRows);
+        if (parsed.plataActual != null || Object.keys(parsed.amounts).length > 0) {
+          snaps.push({ key: item.tab.key, tab: item.tab.tab, ...parsed });
+        }
+      }
+      if (item.expenseRows) extras.push(...movementsFromLoose(item.expenseRows));
+    }
+  }
+  snaps.sort((a, b) => (a.key < b.key ? 1 : -1));
+  return { movements: dedupeMovements([...movementsFromTable(respuestas), ...extras]), snaps };
 }

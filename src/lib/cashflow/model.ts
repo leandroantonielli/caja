@@ -23,14 +23,17 @@ export type Balance = {
 };
 
 export const ACCOUNTS: Account[] = [
+  { id: "cocos", name: "Cocos", kind: "cash", aliases: ["cocos"] },
   { id: "lemon", name: "Lemon", kind: "cash", aliases: ["lemon"] },
-  { id: "mp", name: "Mercado Pago", kind: "cash", aliases: ["mercadopago", "mercado pago"] },
-  { id: "brubank", name: "Brubank", kind: "cash", aliases: ["brubank"] },
-  { id: "ciudad", name: "Banco Ciudad", kind: "cash", aliases: ["banco ciudad/bueapp", "banco ciudad", "bueapp"] },
-  { id: "carrefour", name: "Carrefour Banco", kind: "cash", aliases: ["carrefour banco", "carrefour"] },
-  { id: "uala", name: "UALA", kind: "cash", aliases: ["uala"] },
-  { id: "ppay", name: "Personal Pay", kind: "cash", aliases: ["personalpay", "personal pay"] },
+  { id: "mp", name: "Mercado Pago", kind: "cash", aliases: ["mp", "mercadopago", "mercado pago"] },
   { id: "efectivo", name: "Efectivo", kind: "cash", aliases: ["efectivo"] },
+  { id: "ciudad", name: "Banco Ciudad", kind: "cash", aliases: ["ciudad", "banco ciudad/bueapp", "banco ciudad", "bueapp"] },
+  { id: "brubank", name: "Brubank", kind: "cash", aliases: ["brubank"] },
+  { id: "carrefour", name: "Carrefour Banco", kind: "cash", aliases: ["carrefour banco", "carrefour"] },
+  { id: "ppay", name: "Personal Pay", kind: "cash", aliases: ["personal pay", "personalpay"] },
+  { id: "uala", name: "UALA", kind: "cash", aliases: ["uala"] },
+  { id: "lb", name: "LB Finanzas", kind: "cash", aliases: ["lb finanzas", "lb"] },
+  { id: "ripio", name: "Ripio", kind: "cash", aliases: ["ripio"] },
   { id: "astropay", name: "Astropay", kind: "cash", aliases: ["astropay"] },
   { id: "usd", name: "Dólares", kind: "usd", aliases: ["dolares", "dólares", "usd"] },
   { id: "tc-mp", name: "Crédito MP Master", kind: "card", aliases: ["credito mercadopago master", "credito mp master"] },

@@ -9,12 +9,11 @@ import {
   monthKey,
   monthLabel,
   movementsFromCsv,
-  movementsFromTable,
   relativeUpdate,
   type Account,
   type Movement,
 } from "@/lib/cashflow/model";
-import { formUrlFromLink, loadRespuestas, spreadsheetIdFromLink } from "@/lib/cashflow/sheet-public";
+import { formUrlFromLink, loadWorkbook, spreadsheetIdFromLink, type MonthSnap } from "@/lib/cashflow/sheet-public";
 import { useCashStore } from "@/lib/cashflow/store";
 
 type Tab = "saldos" | "gastos" | "mes";
@@ -30,10 +29,14 @@ export function CajaApp() {
   const lastPullAt = useCashStore((state) => state.lastPullAt);
   const sheetLink = useCashStore((state) => state.sheetLink);
   const formLink = useCashStore((state) => state.formLink);
+  const snapshots = useCashStore((state) => state.snapshots);
+  const balanceMonth = useCashStore((state) => state.balanceMonth);
   const setBalance = useCashStore((state) => state.setBalance);
   const setMovements = useCashStore((state) => state.setMovements);
   const setSheetLink = useCashStore((state) => state.setSheetLink);
   const setFormLink = useCashStore((state) => state.setFormLink);
+  const applySheet = useCashStore((state) => state.applySheet);
+  const selectBalanceMonth = useCashStore((state) => state.selectBalanceMonth);
 
   const [tab, setTab] = useState<Tab>("saldos");
   const [editing, setEditing] = useState<Account | null>(null);
@@ -84,15 +87,18 @@ export function CajaApp() {
         setNotice("Pegá el link del Google Sheet. Queda solo en este navegador.");
         return;
       }
-      const rows = await loadRespuestas(id);
-      const parsed = movementsFromTable(rows);
-      if (parsed.length === 0) {
-        setNotice("Abrí el archivo, pero no encontré gastos en la pestaña Respuestas.");
+      setNotice("Leyendo Respuestas y las planillas de cada mes…");
+      const { movements: parsed, snaps } = await loadWorkbook(id);
+      if (parsed.length === 0 && snaps.length === 0) {
+        setNotice("Abrí el archivo, pero no encontré gastos ni saldos.");
         return;
       }
-      setMovements(parsed, new Date().toISOString());
-      setNotice(`Traje ${parsed.length} movimientos.`);
-      setTab("gastos");
+      applySheet(parsed, snaps, new Date().toISOString());
+      const latest = snaps[0];
+      setNotice(
+        `Traje ${parsed.length} movimientos${latest ? ` y saldos de ${snaps.length} meses. Ahora ves ${monthLabel(latest.key)}.` : "."}`,
+      );
+      setTab("saldos");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "No pude traer los movimientos.");
     } finally {
@@ -152,6 +158,9 @@ export function CajaApp() {
           available={available}
           usingEstimate={usingEstimate}
           onEdit={setEditing}
+          snaps={snapshots}
+          balanceMonth={balanceMonth}
+          onBalanceMonth={selectBalanceMonth}
           actions={
             <SheetLink
               sheetLink={sheetLink}
@@ -299,8 +308,7 @@ function SheetLink({
         {busy ? "Trayendo…" : "Traer gastos"}
       </button>
       <p className="mt-3 text-xs text-faint">
-        El link se guarda en este teléfono, no en el código. El archivo tiene que estar compartido como «cualquiera con el
-        enlace puede ver». No hace falta token. Los saldos reales no se escriben de vuelta: quedan acá.
+        El link se guarda en este teléfono. Trae los gastos de Respuestas y de cada mes, y los saldos de H14:I26. El archivo tiene que estar compartido como «cualquiera con el enlace puede ver».
       </p>
       <label className="mt-4 block text-sm font-medium text-fg" htmlFor="form-link">
         Link del Form, si querés cargar gastos
@@ -360,6 +368,9 @@ function Saldos({
   committed,
   available,
   usingEstimate,
+  snaps,
+  balanceMonth,
+  onBalanceMonth,
   onEdit,
   actions,
 }: {
@@ -374,11 +385,28 @@ function Saldos({
   committed: number | null;
   available: number | null;
   usingEstimate: boolean;
+  snaps: MonthSnap[];
+  balanceMonth: string | null;
+  onBalanceMonth: (key: string) => void;
   onEdit: (account: Account) => void;
   actions: ReactNode;
 }) {
   return (
     <section>
+      {snaps.length > 0 ? (
+        <div className="mb-3 flex gap-2 overflow-x-auto">
+          {snaps.map((snap) => (
+            <button
+              key={snap.key}
+              type="button"
+              onClick={() => onBalanceMonth(snap.key)}
+              className={`press h-10 shrink-0 rounded-md px-3 text-sm ${snap.key === balanceMonth ? "bg-accent text-accent-fg" : "border border-line text-muted"}`}
+            >
+              {monthLabel(snap.key)}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className="rounded-xl bg-surface px-4 py-5">
         <p className="text-sm text-muted">Disponible para gastar</p>
         <p className="mt-1 font-display text-5xl leading-none tracking-tight text-fg tabular-nums">
