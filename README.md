@@ -4,6 +4,8 @@ App para ver el cash flow en el teléfono. El link del Google Sheet no está en 
 
 Sitio: https://leandroantonielli.github.io/caja/
 
+La primera vez hay que prender GitHub Pages a mano, en [Settings → Pages](https://github.com/leandroantonielli/caja/settings/pages): Source **Deploy from a branch**, branch **gh-pages**, carpeta **/ (root)**, Save.
+
 ## Usarla
 
 1. Abrí el sitio en Chrome.
@@ -14,7 +16,3 @@ Sitio: https://leandroantonielli.github.io/caja/
 6. Si querés el botón **Cargar gasto**, pegá también el link del Form.
 
 Acceso directo en Android: Chrome → menú → **Agregar a la pantalla principal**.
-
-## Publicar de nuevo
-
-Cada push a `main` publica el sitio con GitHub Pages.
