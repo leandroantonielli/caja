@@ -31,6 +31,8 @@ export function formUrlFromLink(input: string): string | null {
 
 function cellText(cell: GvizCell): string {
   if (!cell) return "";
+  if (typeof cell.f === "string" && /\d{1,2}\/\d{1,2}\/\d{2,4}/.test(cell.f)) return cell.f;
+  if (typeof cell.v === "number" && Number.isFinite(cell.v)) return String(cell.v);
   if (typeof cell.f === "string" && cell.f.trim()) return cell.f;
   if (typeof cell.v === "string") {
     const date = cell.v.match(/^Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+)(?:,(\d+))?)?\)$/);
@@ -132,6 +134,13 @@ export function parseSheetBalance(rows: string[][]): number | null {
   return null;
 }
 
+export function parseMonthGrid(rows: string[][]): Pick<MonthSnap, "diferencia" | "plataActual" | "amounts" | "balance"> {
+  return {
+    ...parseBalanceBlock(rows.map((row) => [row[7] ?? "", row[8] ?? ""])),
+    balance: parseSheetBalance(rows),
+  };
+}
+
 export function movementsFromLoose(rows: string[][]): Movement[] {
   const out: Movement[] = [];
   for (let index = 0; index < rows.length; index += 1) {
@@ -216,21 +225,19 @@ export async function loadWorkbook(spreadsheetId: string): Promise<{ movements: 
     const batch = tabs.slice(index, index + 4);
     const found = await Promise.all(
       batch.map(async (tab) => {
-        const [balanceRows, expenseRows, summaryRows] = await Promise.all([
-          loadGviz(spreadsheetId, tab.tab, "H14:I26", false),
+        const [gridRows, expenseRows] = await Promise.all([
+          loadGviz(spreadsheetId, tab.tab, "A1:I26", false),
           loadGviz(spreadsheetId, tab.tab, "A30:F800", false),
-          loadGviz(spreadsheetId, tab.tab, "A1:B12", false),
         ]);
-        return { tab, balanceRows, expenseRows, summaryRows };
+        return { tab, gridRows, expenseRows };
       }),
     );
     for (const item of found) {
-      const parsed = item.balanceRows
-        ? parseBalanceBlock(item.balanceRows)
-        : { diferencia: null, plataActual: null, amounts: {} };
-      const balance = item.summaryRows ? parseSheetBalance(item.summaryRows) : null;
-      if (parsed.plataActual != null || Object.keys(parsed.amounts).length > 0 || balance != null) {
-        snaps.push({ key: item.tab.key, tab: item.tab.tab, ...parsed, balance });
+      const parsed = item.gridRows
+        ? parseMonthGrid(item.gridRows)
+        : { diferencia: null, plataActual: null, balance: null, amounts: {} };
+      if (parsed.plataActual != null || parsed.balance != null || Object.keys(parsed.amounts).length > 0) {
+        snaps.push({ key: item.tab.key, tab: item.tab.tab, ...parsed });
       }
       if (item.expenseRows) extras.push(...movementsFromLoose(item.expenseRows));
     }
@@ -291,15 +298,11 @@ export function scriptUrlOk(input: string): string | null {
 }
 
 export async function loadBalance(spreadsheetId: string, tab: string, key: string): Promise<MonthSnap | null> {
-  const [rows, summary] = await Promise.all([
-    loadGviz(spreadsheetId, tab, "H14:I26", false),
-    loadGviz(spreadsheetId, tab, "A1:B12", false),
-  ]);
-  if (!rows && !summary) return null;
-  const parsed = rows ? parseBalanceBlock(rows) : { diferencia: null, plataActual: null, amounts: {} };
-  const balance = summary ? parseSheetBalance(summary) : null;
-  if (parsed.plataActual == null && Object.keys(parsed.amounts).length === 0 && balance == null) return null;
-  return { key, tab, ...parsed, balance };
+  const rows = await loadGviz(spreadsheetId, tab, "A1:I26", false);
+  if (!rows) return null;
+  const parsed = parseMonthGrid(rows);
+  if (parsed.plataActual == null && parsed.balance == null && Object.keys(parsed.amounts).length === 0) return null;
+  return { key, tab, ...parsed };
 }
 
 export function pushSaldos(

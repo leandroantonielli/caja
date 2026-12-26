@@ -36,12 +36,12 @@ export const ACCOUNTS: Account[] = [
   { id: "ripio", name: "Ripio", kind: "cash", aliases: ["ripio"] },
   { id: "astropay", name: "Astropay", kind: "cash", aliases: ["astropay"] },
   { id: "usd", name: "Dólares", kind: "usd", aliases: ["dolares", "dólares", "usd"] },
-  { id: "tc-mp", name: "Crédito MP Master", kind: "card", aliases: ["credito mercadopago master", "credito mp master"] },
-  { id: "tc-lemon", name: "Crédito Lemon Visa", kind: "card", aliases: ["credito lemon visa"] },
-  { id: "tc-cocos", name: "Cocos Tarjeta", kind: "card", aliases: ["cocos tarjeta"] },
-  { id: "tc-visa", name: "Crédito Visa", kind: "card", aliases: ["credito visa"] },
-  { id: "tc-master", name: "Crédito Master", kind: "card", aliases: ["credito master"] },
+  { id: "tc-mp", name: "Credito MercadoPago Master", kind: "card", aliases: ["credito mercadopago master", "credito mp master"] },
+  { id: "tc-visa-ciudad", name: "Credito VISA Ciudad", kind: "card", aliases: ["credito visa ciudad", "visa ciudad", "credito visa"] },
+  { id: "tc-master-ciudad", name: "Credito Master Ciudad", kind: "card", aliases: ["credito master ciudad", "master ciudad", "credito master"] },
 ];
+
+export const CARD_NAMES = ["Credito MercadoPago Master", "Credito VISA Ciudad", "Credito Master Ciudad"];
 
 export function norm(value: string): string {
   return value

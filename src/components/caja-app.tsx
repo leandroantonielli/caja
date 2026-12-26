@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CreditCard, Landmark, RefreshCw, Wallet } from "lucide-react";
 import {
   ACCOUNTS,
+  CARD_NAMES,
   cardSpendForMonth,
   dayLabel,
   isCardMedio,
@@ -58,7 +59,7 @@ export function CajaApp() {
   const [busy, setBusy] = useState<"pull" | "push" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [month, setMonth] = useState<string>("");
-  const [showScript, setShowScript] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
 
   const cash = ACCOUNTS.filter((account) => account.kind === "cash");
   const dollars = ACCOUNTS.filter((account) => account.kind === "usd");
@@ -110,7 +111,8 @@ export function CajaApp() {
     try {
       const id = spreadsheetIdFromLink(sheetLink);
       if (!id) {
-        setNotice("Pegá el link del Google Sheet. Queda solo en este navegador.");
+        setConfigOpen(true);
+        setNotice("Pegá el link del Google Sheet en Configuración. Queda solo en este teléfono.");
         return;
       }
       setNotice("Leyendo Respuestas y las planillas de cada mes…");
@@ -121,8 +123,11 @@ export function CajaApp() {
       }
       applySheet(parsed, snaps, new Date().toISOString());
       const latest = snaps[0];
+      const readable = snaps.filter((item) => item.balance != null).length;
       setNotice(
-        `Traje ${parsed.length} movimientos${latest ? ` y saldos de ${snaps.length} meses. Ahora ves ${monthLabel(latest.key)}.` : "."}`,
+        latest
+          ? `Traje ${parsed.length} movimientos. El balance (B9) se leyó en ${readable} de ${snaps.length} meses.`
+          : `Traje ${parsed.length} movimientos.`,
       );
       setTab("saldos");
     } catch (error) {
@@ -140,8 +145,8 @@ export function CajaApp() {
     }
     const endpoint = scriptUrlOk(scriptUrl);
     if (!endpoint) {
-      setShowScript(true);
-      setNotice("Para escribir el Sheet hace falta pegar la URL del script, una sola vez.");
+      setConfigOpen(true);
+      setNotice("Para escribir el Sheet hace falta pegar la URL del script, en Configuración.");
       return;
     }
     const rows = Object.entries(SHEET_LABELS)
@@ -197,18 +202,25 @@ export function CajaApp() {
           <p className="text-sm font-medium text-faint">Cash flow</p>
           <h1 className="font-display text-4xl font-medium tracking-tight text-fg">Caja</h1>
         </div>
-        {formUrlFromLink(formLink) ? (
-          <a
-            href={formUrlFromLink(formLink) ?? undefined}
-            target="_blank"
-            rel="noreferrer"
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
             className="press inline-flex h-11 items-center rounded-md border border-line px-3 text-sm font-medium text-fg"
+            onClick={() => setConfigOpen(true)}
           >
-            Cargar gasto
-          </a>
-        ) : (
-          <span className="text-xs text-faint">El form se pega abajo</span>
-        )}
+            Configuración
+          </button>
+          {formUrlFromLink(formLink) ? (
+            <a
+              href={formUrlFromLink(formLink) ?? undefined}
+              target="_blank"
+              rel="noreferrer"
+              className="press inline-flex h-11 items-center rounded-md border border-line px-3 text-sm font-medium text-fg"
+            >
+              Cargar gasto
+            </a>
+          ) : null}
+        </div>
       </header>
 
       {tab === "saldos" ? (
@@ -230,23 +242,11 @@ export function CajaApp() {
           chartAccounts={chartAccounts}
           chartGastos={chartGastos}
           chartMonth={chartMonth}
-          actions={
-            <SheetLink
-              sheetLink={sheetLink}
-              formLink={formLink}
-              scriptUrl={scriptUrl}
-              showScript={showScript}
-              busy={busy}
-              notice={notice}
-              lastPullAt={lastPullAt}
-              onSheetLink={setSheetLink}
-              onFormLink={setFormLink}
-              onScriptUrl={setScriptUrl}
-              onShowScript={setShowScript}
-              onPull={onPull}
-              onPush={onPush}
-            />
-          }
+          busy={busy}
+          notice={notice}
+          lastPullAt={lastPullAt}
+          onPull={onPull}
+          onPush={onPush}
         />
       ) : null}
 
@@ -333,6 +333,31 @@ export function CajaApp() {
           </div>
         </div>
       ) : null}
+      {configOpen ? (
+        <div className="fixed inset-0 z-30 flex items-end bg-black/60 sm:items-center sm:justify-center">
+          <div className="max-h-[88vh] w-full overflow-y-auto rounded-t-2xl bg-bg px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:max-w-lg sm:rounded-2xl">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <h2 className="font-display text-2xl text-fg">Configuración</h2>
+              <button type="button" className="press h-10 px-2 text-sm text-muted" onClick={() => setConfigOpen(false)}>
+                Cerrar
+              </button>
+            </div>
+            <SheetLink
+              sheetLink={sheetLink}
+              formLink={formLink}
+              scriptUrl={scriptUrl}
+              busy={busy}
+              notice={notice}
+              lastPullAt={lastPullAt}
+              onSheetLink={setSheetLink}
+              onFormLink={setFormLink}
+              onScriptUrl={setScriptUrl}
+              onPull={onPull}
+              onPush={onPush}
+            />
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }
@@ -341,28 +366,24 @@ function SheetLink({
   sheetLink,
   formLink,
   scriptUrl,
-  showScript,
   busy,
   notice,
   lastPullAt,
   onSheetLink,
   onFormLink,
   onScriptUrl,
-  onShowScript,
   onPull,
   onPush,
 }: {
   sheetLink: string;
   formLink: string;
   scriptUrl: string;
-  showScript: boolean;
   busy: "pull" | "push" | null;
   notice: string | null;
   lastPullAt: string | null;
   onSheetLink: (value: string) => void;
   onFormLink: (value: string) => void;
   onScriptUrl: (value: string) => void;
-  onShowScript: (open: boolean) => void;
   onPull: () => void;
   onPush: () => void;
 }) {
@@ -404,7 +425,7 @@ function SheetLink({
       <p className="mt-3 text-xs text-faint">
         Traer lee gastos y saldos. Guardar escribe en la pestaña del mes que estás viendo. Plata actual y Diferencia no se tocan: se recalculan.
       </p>
-      <details className="mt-3" open={showScript} onToggle={(event) => onShowScript(event.currentTarget.open)}>
+      <details className="mt-3">
         <summary className="cursor-pointer text-sm font-medium text-fg">URL para poder guardar</summary>
         <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-faint">
           <li>En el Sheet: Extensiones, Apps Script. Borrá lo que haya y pegá el script.</li>
@@ -492,8 +513,12 @@ function Saldos({
   chartAccounts,
   chartGastos,
   chartMonth,
+  busy,
+  notice,
+  lastPullAt,
+  onPull,
+  onPush,
   onEdit,
-  actions,
 }: {
   cash: Account[];
   dollars: Account[];
@@ -511,8 +536,12 @@ function Saldos({
   chartAccounts: { id: string; name: string; amount: number }[];
   chartGastos: { name: string; amount: number }[];
   chartMonth: string;
+  busy: "pull" | "push" | null;
+  notice: string | null;
+  lastPullAt: string | null;
+  onPull: () => void;
+  onPush: () => void;
   onEdit: (account: Account) => void;
-  actions: ReactNode;
 }) {
   return (
     <section>
@@ -550,60 +579,66 @@ function Saldos({
         {usd != null ? <p className="mt-2 text-sm tabular-nums text-muted">Dólares {money(usd, "USD")}</p> : null}
       </div>
       <CajaCharts accounts={chartAccounts} gastos={chartGastos} monthName={chartMonth ? monthLabel(chartMonth) : "del mes"} />
-      {actions}
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          className="press inline-flex h-12 items-center justify-center gap-2 rounded-md border border-line text-sm font-medium text-fg disabled:opacity-50"
+          onClick={onPull}
+          disabled={busy != null}
+        >
+          <RefreshCw className="size-4" aria-hidden="true" />
+          {busy === "pull" ? "Trayendo…" : "Traer"}
+        </button>
+        <button
+          type="button"
+          className="press inline-flex h-12 items-center justify-center rounded-md bg-accent text-sm font-medium text-accent-fg disabled:opacity-50"
+          onClick={onPush}
+          disabled={busy != null}
+        >
+          {busy === "push" ? "Guardando…" : "Guardar saldos"}
+        </button>
+      </div>
+      {notice ? <p className="mt-3 text-sm text-muted">{notice}</p> : null}
+      <p className="mt-2 text-xs text-faint">
+        {lastPullAt ? `Movimientos ${relativeUpdate(lastPullAt).toLowerCase()}` : "Todavía no trajiste movimientos"}
+      </p>
 
       <AccountGroup title="Cuentas" accounts={cash} balances={balances} currency="ARS" onEdit={onEdit} />
       <AccountGroup title="Dólares" accounts={dollars} balances={balances} currency="USD" onEdit={onEdit} />
-      <CardSpend groups={cardGroups} total={cardTotal} month={balanceMonth} />
+      <CardSpend groups={cardGroups} month={balanceMonth} />
     </section>
   );
 }
 
 function CardSpend({
   groups,
-  total,
   month,
 }: {
-  groups: { name: string; amount: number; items: Movement[] }[];
-  total: number;
+  groups: { name: string; amount: number }[];
   month: string | null;
 }) {
+  const rows = [
+    ...CARD_NAMES.map((name) => ({ name, amount: groups.find((group) => group.name === name)?.amount ?? 0 })),
+    ...groups.filter((group) => !CARD_NAMES.includes(group.name)).map((group) => ({ name: group.name, amount: group.amount })),
+  ];
+  const total = rows.reduce((sum, row) => sum + row.amount, 0);
   return (
     <section className="mt-6">
       <div className="mb-2 flex items-baseline justify-between gap-3">
         <h2 className="text-sm font-medium text-muted">Gastos con tarjeta</h2>
-        <p className="text-sm tabular-nums text-bad">{groups.length ? money(total) : ""}</p>
+        <p className="text-sm tabular-nums text-bad">{money(total)}</p>
       </div>
-      {groups.length === 0 ? (
-        <p className="rounded-xl border border-line bg-surface px-4 py-6 text-sm text-muted">
-          {month ? `En ${monthLabel(month)} no hay gastos con tarjeta.` : "Traé el Sheet para ver lo cargado con tarjeta."}
-        </p>
-      ) : (
-        <div className="space-y-3">
-          {groups.map((group) => (
-            <div key={group.name} className="overflow-hidden rounded-xl border border-line">
-              <div className="flex items-center justify-between gap-3 bg-surface px-4 py-3">
-                <span className="text-base text-fg">{group.name}</span>
-                <span className="text-base tabular-nums text-bad">{money(group.amount)}</span>
-              </div>
-              <ul>
-                {group.items.map((movement) => (
-                  <li key={movement.id} className="flex items-start justify-between gap-3 border-t border-line bg-bg px-4 py-2.5">
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm text-fg">{movement.detalle || movement.tipo}</span>
-                      <span className="block text-xs text-faint">{dayLabel(movement.at)}</span>
-                    </span>
-                    <span className="shrink-0 text-sm tabular-nums text-muted">{money(-movement.valor)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-          <p className="text-xs text-faint">
-            Sale de la columna «Con qué pagaste» cuando dice crédito o tarjeta. Es lo que se acumula para el resumen del mes que viene, no lo que ya salió de las cuentas.
-          </p>
-        </div>
-      )}
+      <ul className="overflow-hidden rounded-xl border border-line">
+        {rows.map((row) => (
+          <li key={row.name} className="flex items-center justify-between gap-3 border-b border-line bg-surface px-4 py-3 last:border-b-0">
+            <span className="text-base text-fg">{row.name}</span>
+            <span className={`text-base tabular-nums ${row.amount > 0 ? "text-bad" : "text-faint"}`}>{money(row.amount)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-faint">
+        {month ? `Suma de ${monthLabel(month)}.` : "Traé el Sheet para ver el mes."} Es lo que se acumula para el resumen del mes que viene.
+      </p>
     </section>
   );
 }
