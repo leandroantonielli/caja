@@ -97,6 +97,7 @@ export type MonthSnap = {
   tab: string;
   diferencia: number | null;
   plataActual: number | null;
+  balance: number | null;
   amounts: Record<string, number>;
 };
 
@@ -122,6 +123,13 @@ export function parseBalanceBlock(rows: string[][]): Pick<MonthSnap, "diferencia
     if (account && amount != null) amounts[account.id] = amount;
   }
   return { diferencia, plataActual, amounts };
+}
+
+export function parseSheetBalance(rows: string[][]): number | null {
+  for (const row of rows) {
+    if (norm(row[0] ?? "") === "balance") return parseAmount(row[1] ?? "");
+  }
+  return null;
 }
 
 export function movementsFromLoose(rows: string[][]): Movement[] {
@@ -208,19 +216,21 @@ export async function loadWorkbook(spreadsheetId: string): Promise<{ movements: 
     const batch = tabs.slice(index, index + 4);
     const found = await Promise.all(
       batch.map(async (tab) => {
-        const [balanceRows, expenseRows] = await Promise.all([
+        const [balanceRows, expenseRows, summaryRows] = await Promise.all([
           loadGviz(spreadsheetId, tab.tab, "H14:I26", false),
           loadGviz(spreadsheetId, tab.tab, "A30:F800", false),
+          loadGviz(spreadsheetId, tab.tab, "A1:B12", false),
         ]);
-        return { tab, balanceRows, expenseRows };
+        return { tab, balanceRows, expenseRows, summaryRows };
       }),
     );
     for (const item of found) {
-      if (item.balanceRows) {
-        const parsed = parseBalanceBlock(item.balanceRows);
-        if (parsed.plataActual != null || Object.keys(parsed.amounts).length > 0) {
-          snaps.push({ key: item.tab.key, tab: item.tab.tab, ...parsed });
-        }
+      const parsed = item.balanceRows
+        ? parseBalanceBlock(item.balanceRows)
+        : { diferencia: null, plataActual: null, amounts: {} };
+      const balance = item.summaryRows ? parseSheetBalance(item.summaryRows) : null;
+      if (parsed.plataActual != null || Object.keys(parsed.amounts).length > 0 || balance != null) {
+        snaps.push({ key: item.tab.key, tab: item.tab.tab, ...parsed, balance });
       }
       if (item.expenseRows) extras.push(...movementsFromLoose(item.expenseRows));
     }
@@ -281,11 +291,15 @@ export function scriptUrlOk(input: string): string | null {
 }
 
 export async function loadBalance(spreadsheetId: string, tab: string, key: string): Promise<MonthSnap | null> {
-  const rows = await loadGviz(spreadsheetId, tab, "H14:I26", false);
-  if (!rows) return null;
-  const parsed = parseBalanceBlock(rows);
-  if (parsed.plataActual == null && Object.keys(parsed.amounts).length === 0) return null;
-  return { key, tab, ...parsed };
+  const [rows, summary] = await Promise.all([
+    loadGviz(spreadsheetId, tab, "H14:I26", false),
+    loadGviz(spreadsheetId, tab, "A1:B12", false),
+  ]);
+  if (!rows && !summary) return null;
+  const parsed = rows ? parseBalanceBlock(rows) : { diferencia: null, plataActual: null, amounts: {} };
+  const balance = summary ? parseSheetBalance(summary) : null;
+  if (parsed.plataActual == null && Object.keys(parsed.amounts).length === 0 && balance == null) return null;
+  return { key, tab, ...parsed, balance };
 }
 
 export function pushSaldos(

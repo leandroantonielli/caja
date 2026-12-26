@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CreditCard, Landmark, RefreshCw, Wallet } from "lucide-react";
 import {
   ACCOUNTS,
-  cardDebtEstimate,
+  cardSpendForMonth,
   dayLabel,
   isCardMedio,
   money,
@@ -61,22 +61,19 @@ export function CajaApp() {
   const [showScript, setShowScript] = useState(false);
 
   const cash = ACCOUNTS.filter((account) => account.kind === "cash");
-  const cards = ACCOUNTS.filter((account) => account.kind === "card");
   const dollars = ACCOUNTS.filter((account) => account.kind === "usd");
 
   const cashFilled = cash.filter((account) => amountOf(balances, account.id) != null);
   const cashSum = cashFilled.reduce((sum, account) => sum + (amountOf(balances, account.id) ?? 0), 0);
   const usd = amountOf(balances, "usd");
-  const manualCards = cards.filter((account) => amountOf(balances, account.id) != null);
-  const estimate = cardDebtEstimate(movements);
-  const usingEstimate = manualCards.length === 0;
-  const committed = usingEstimate
-    ? movements.length > 0
-      ? estimate
-      : null
-    : manualCards.reduce((sum, account) => sum + (amountOf(balances, account.id) ?? 0), 0);
-  const available =
-    cashFilled.length === 0 ? null : committed == null ? cashSum : cashSum - committed;
+  const snap = snapshots.find((item) => item.key === balanceMonth) ?? snapshots[0] ?? null;
+  const sheetBalance = snap?.balance ?? null;
+  const plataEnCuentas = cashFilled.length > 0 ? cashSum : (snap?.plataActual ?? null);
+  const cardGroups = useMemo(
+    () => cardSpendForMonth(movements, snap?.key ?? ""),
+    [movements, snap?.key],
+  );
+  const cardTotal = cardGroups.reduce((sum, group) => sum + group.amount, 0);
 
   const months = useMemo(() => {
     const keys = [...new Set(movements.map((movement) => monthKey(movement.at)))].sort().reverse();
@@ -217,16 +214,15 @@ export function CajaApp() {
       {tab === "saldos" ? (
         <Saldos
           cash={cash}
-          cards={cards}
           dollars={dollars}
           balances={balances}
           cashFilled={cashFilled.length}
           cashTotal={cash.length}
-          cashSum={cashSum}
           usd={usd}
-          committed={committed}
-          available={available}
-          usingEstimate={usingEstimate}
+          sheetBalance={sheetBalance}
+          plataEnCuentas={plataEnCuentas}
+          cardGroups={cardGroups}
+          cardTotal={cardTotal}
           onEdit={setEditing}
           snaps={snapshots}
           balanceMonth={balanceMonth}
@@ -481,16 +477,15 @@ function NavButton({
 
 function Saldos({
   cash,
-  cards,
   dollars,
   balances,
   cashFilled,
   cashTotal,
-  cashSum,
   usd,
-  committed,
-  available,
-  usingEstimate,
+  sheetBalance,
+  plataEnCuentas,
+  cardGroups,
+  cardTotal,
   snaps,
   balanceMonth,
   onBalanceMonth,
@@ -501,16 +496,15 @@ function Saldos({
   actions,
 }: {
   cash: Account[];
-  cards: Account[];
   dollars: Account[];
   balances: Record<string, { amount: number | null; updatedAt: string | null }>;
   cashFilled: number;
   cashTotal: number;
-  cashSum: number;
   usd: number | null;
-  committed: number | null;
-  available: number | null;
-  usingEstimate: boolean;
+  sheetBalance: number | null;
+  plataEnCuentas: number | null;
+  cardGroups: { name: string; amount: number; items: Movement[] }[];
+  cardTotal: number;
   snaps: MonthSnap[];
   balanceMonth: string | null;
   onBalanceMonth: (key: string) => void;
@@ -539,38 +533,77 @@ function Saldos({
       <div className="rounded-xl bg-surface px-4 py-5">
         <p className="text-sm text-muted">Disponible para gastar</p>
         <p className="mt-1 font-display text-5xl leading-none tracking-tight text-fg tabular-nums">
-          {available == null ? "—" : money(available)}
+          {sheetBalance == null ? "—" : money(sheetBalance)}
         </p>
         <p className="mt-2 text-sm text-muted">
-          {cashFilled === 0
-            ? "Anotá lo que hay en cada app."
-            : committed == null
-              ? "Todavía no resté tarjetas. Traé el Sheet o cargá cada resumen."
-              : "La plata real no se mueve. Cada compra con tarjeta ya está restada acá."}
+          {sheetBalance == null
+            ? "Es el balance del mes. Tocá Traer para leerlo."
+            : "Es el balance del mes, después de los pagos que ya hiciste. La plata en las cuentas es más alta porque una parte queda guardada para la tarjeta."}
         </p>
         <div className="mt-4 grid grid-cols-2 gap-2">
-          <Stat label="Plata real" value={cashFilled > 0 ? money(cashSum) : "—"} />
-          <Stat
-            label={usingEstimate ? "Tarjetas, estimado" : "En tarjetas"}
-            value={committed == null ? "—" : money(committed)}
-          />
+          <Stat label="Plata en cuentas" value={plataEnCuentas == null ? "—" : money(plataEnCuentas)} />
+          <Stat label="Tarjeta, este mes" value={cardGroups.length === 0 ? "—" : money(cardTotal)} />
         </div>
         {cashFilled > 0 && cashFilled < cashTotal ? (
           <p className="mt-2 text-xs text-faint">Faltan {cashTotal - cashFilled} cuentas.</p>
         ) : null}
         {usd != null ? <p className="mt-2 text-sm tabular-nums text-muted">Dólares {money(usd, "USD")}</p> : null}
-        {usingEstimate && committed != null ? (
-          <p className="mt-3 text-xs text-faint">
-            El estimado son los cargos con tarjeta menos los pagos de resumen. Si cargás el saldo de una tarjeta, ese número pisa el estimado.
-          </p>
-        ) : null}
       </div>
       <CajaCharts accounts={chartAccounts} gastos={chartGastos} monthName={chartMonth ? monthLabel(chartMonth) : "del mes"} />
       {actions}
 
       <AccountGroup title="Cuentas" accounts={cash} balances={balances} currency="ARS" onEdit={onEdit} />
       <AccountGroup title="Dólares" accounts={dollars} balances={balances} currency="USD" onEdit={onEdit} />
-      <AccountGroup title="Tarjetas" accounts={cards} balances={balances} currency="ARS" onEdit={onEdit} debt />
+      <CardSpend groups={cardGroups} total={cardTotal} month={balanceMonth} />
+    </section>
+  );
+}
+
+function CardSpend({
+  groups,
+  total,
+  month,
+}: {
+  groups: { name: string; amount: number; items: Movement[] }[];
+  total: number;
+  month: string | null;
+}) {
+  return (
+    <section className="mt-6">
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <h2 className="text-sm font-medium text-muted">Gastos con tarjeta</h2>
+        <p className="text-sm tabular-nums text-bad">{groups.length ? money(total) : ""}</p>
+      </div>
+      {groups.length === 0 ? (
+        <p className="rounded-xl border border-line bg-surface px-4 py-6 text-sm text-muted">
+          {month ? `En ${monthLabel(month)} no hay gastos con tarjeta.` : "Traé el Sheet para ver lo cargado con tarjeta."}
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {groups.map((group) => (
+            <div key={group.name} className="overflow-hidden rounded-xl border border-line">
+              <div className="flex items-center justify-between gap-3 bg-surface px-4 py-3">
+                <span className="text-base text-fg">{group.name}</span>
+                <span className="text-base tabular-nums text-bad">{money(group.amount)}</span>
+              </div>
+              <ul>
+                {group.items.map((movement) => (
+                  <li key={movement.id} className="flex items-start justify-between gap-3 border-t border-line bg-bg px-4 py-2.5">
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm text-fg">{movement.detalle || movement.tipo}</span>
+                      <span className="block text-xs text-faint">{dayLabel(movement.at)}</span>
+                    </span>
+                    <span className="shrink-0 text-sm tabular-nums text-muted">{money(-movement.valor)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          <p className="text-xs text-faint">
+            Sale de la columna «Con qué pagaste» cuando dice crédito o tarjeta. Es lo que se acumula para el resumen del mes que viene, no lo que ya salió de las cuentas.
+          </p>
+        </div>
+      )}
     </section>
   );
 }
@@ -712,7 +745,7 @@ function Gastos({
                           <p className="text-base text-fg">{movement.detalle || movement.tipo}</p>
                           <p className="text-xs text-faint">
                             {movement.tipo} · {movement.medio || "sin medio"}
-                            {card ? " · resta del disponible" : ""}
+                            {card ? " · deuda del mes que viene" : ""}
                           </p>
                         </div>
                         <p className={`shrink-0 text-base tabular-nums ${movement.valor < 0 ? "text-bad" : "text-good"}`}>

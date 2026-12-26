@@ -29,7 +29,7 @@ export function CajaCharts({
             {tiles.map((tile, index) => (
               <div
                 key={tile.id}
-                className="absolute overflow-hidden px-2 py-1.5"
+                className="absolute flex flex-col justify-center overflow-hidden px-1.5 py-1"
                 style={{
                   left: `${tile.x}%`,
                   top: `${(tile.y / 64) * 100}%`,
@@ -40,17 +40,25 @@ export function CajaCharts({
                 }}
                 title={`${tile.name} ${money(tile.amount)}`}
               >
-                {tile.w > 16 && tile.h > 14 ? (
-                  <>
-                    <p className="truncate text-xs font-medium">{tile.name}</p>
-                    {tile.h > 24 ? <p className="truncate text-sm font-medium tabular-nums">{money(tile.amount)}</p> : null}
-                  </>
-                ) : null}
+                {tile.h > 12 ? <p className="truncate text-[10px] font-medium leading-tight">{tile.name}</p> : null}
+                <p className="truncate text-[11px] font-medium leading-none tabular-nums">{tileMoney(tile.amount)}</p>
               </div>
             ))}
           </div>
         )}
-        {total > 0 ? <p className="mt-2 text-xs text-faint">El tamaño es la plata de cada cuenta. Total {money(total)}.</p> : null}
+        {total > 0 ? (
+          <ul className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1">
+            {tiles.map((tile, index) => (
+                <li key={tile.id} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="size-2 shrink-0 rounded-sm" style={{ background: FILLS[index % FILLS.length] }} />
+                    <span className="truncate text-muted">{tile.name}</span>
+                  </span>
+                  <span className="shrink-0 tabular-nums text-fg">{money(tile.amount)}</span>
+                </li>
+              ))}
+          </ul>
+        ) : null}
       </section>
       <section>
         <h2 className="mb-2 text-sm font-medium text-muted">Gastos {monthName}</h2>
@@ -76,6 +84,10 @@ export function CajaCharts({
       </section>
     </div>
   );
+}
+
+function tileMoney(value: number): string {
+  return new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 }).format(value);
 }
 
 function Pie({ slices }: { slices: Slice[] }) {

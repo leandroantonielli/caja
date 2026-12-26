@@ -59,7 +59,10 @@ export function accountByMedio(medio: string): Account | undefined {
 }
 
 export function isCardMedio(medio: string): boolean {
-  return accountByMedio(medio)?.kind === "card";
+  const account = accountByMedio(medio);
+  if (account) return account.kind === "card";
+  const key = norm(medio);
+  return key.startsWith("credito") || key.includes("tarjeta");
 }
 
 export function parseAmount(raw: string): number | null {
@@ -218,6 +221,24 @@ export function cardDebtEstimate(movements: Movement[]): number {
     }
   }
   return Math.max(0, charges - payments);
+}
+
+export type CardSpend = { name: string; amount: number; items: Movement[] };
+
+export function cardSpendForMonth(movements: Movement[], month: string): CardSpend[] {
+  const groups = new Map<string, CardSpend>();
+  for (const movement of movements) {
+    if (!month || monthKey(movement.at) !== month || !isCardMedio(movement.medio)) continue;
+    const account = accountByMedio(movement.medio);
+    const name = account?.name ?? movement.medio;
+    const current = groups.get(name) ?? { name, amount: 0, items: [] };
+    current.amount -= movement.valor;
+    current.items.push(movement);
+    groups.set(name, current);
+  }
+  return [...groups.values()]
+    .map((group) => ({ ...group, items: group.items.sort((a, b) => (a.at < b.at ? 1 : -1)) }))
+    .sort((a, b) => b.amount - a.amount);
 }
 
 export function money(value: number, currency: "ARS" | "USD" = "ARS"): string {
