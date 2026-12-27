@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { CreditCard, Landmark, RefreshCw, Wallet } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { CreditCard, Landmark, Plus, RefreshCw, Settings, Wallet } from "lucide-react";
 import {
   ACCOUNTS,
   CARD_NAMES,
@@ -75,6 +75,7 @@ export function CajaApp() {
     [movements, snap?.key],
   );
   const cardTotal = cardGroups.reduce((sum, group) => sum + group.amount, 0);
+  const formHref = formUrlFromLink(formLink);
 
   const months = useMemo(() => {
     const keys = [...new Set(movements.map((movement) => monthKey(movement.at)))].sort().reverse();
@@ -202,25 +203,14 @@ export function CajaApp() {
           <p className="text-sm font-medium text-faint">Cash flow</p>
           <h1 className="font-display text-4xl font-medium tracking-tight text-fg">Caja</h1>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="press inline-flex h-11 items-center rounded-md border border-line px-3 text-sm font-medium text-fg"
-            onClick={() => setConfigOpen(true)}
-          >
-            Configuración
-          </button>
-          {formUrlFromLink(formLink) ? (
-            <a
-              href={formUrlFromLink(formLink) ?? undefined}
-              target="_blank"
-              rel="noreferrer"
-              className="press inline-flex h-11 items-center rounded-md border border-line px-3 text-sm font-medium text-fg"
-            >
-              Cargar gasto
-            </a>
-          ) : null}
-        </div>
+        <button
+          type="button"
+          aria-label="Configuración"
+          className="press inline-flex size-11 items-center justify-center rounded-md border border-line text-fg"
+          onClick={() => setConfigOpen(true)}
+        >
+          <Settings className="size-4" aria-hidden="true" />
+        </button>
       </header>
 
       {tab === "saldos" ? (
@@ -274,7 +264,30 @@ export function CajaApp() {
 
       {tab !== "saldos" && notice ? <p className="mt-4 text-sm text-muted">{notice}</p> : null}
 
-      <nav className="nav-safe fixed inset-x-0 bottom-0 border-t border-line bg-bg" aria-label="Secciones">
+      {formHref ? (
+        <a
+          href={formHref}
+          target="_blank"
+          rel="noreferrer"
+          className="press fixed right-4 z-10 inline-flex h-12 items-center gap-2 rounded-full bg-accent px-4 text-sm font-medium text-accent-fg shadow-lg"
+          style={{ bottom: "calc(4.75rem + env(safe-area-inset-bottom))" }}
+        >
+          <Plus className="size-4" aria-hidden="true" />
+          Cargar gasto
+        </a>
+      ) : (
+        <button
+          type="button"
+          className="press fixed right-4 z-10 inline-flex h-12 items-center gap-2 rounded-full bg-accent px-4 text-sm font-medium text-accent-fg shadow-lg"
+          style={{ bottom: "calc(4.75rem + env(safe-area-inset-bottom))" }}
+          onClick={() => setConfigOpen(true)}
+        >
+          <Plus className="size-4" aria-hidden="true" />
+          Cargar gasto
+        </button>
+      )}
+
+      <nav className="nav-safe fixed inset-x-0 bottom-0 z-10 border-t border-line bg-bg" aria-label="Secciones">
         <div className="mx-auto grid max-w-lg grid-cols-3">
           <NavButton current={tab === "saldos"} onClick={() => setTab("saldos")} icon={<Wallet className="size-4" />} label="Saldos" />
           <NavButton current={tab === "gastos"} onClick={() => setTab("gastos")} icon={<Landmark className="size-4" />} label="Gastos" />
@@ -297,10 +310,14 @@ export function CajaApp() {
             <p className="mt-1 text-sm text-muted">
               {editing.kind === "card"
                 ? "Resta de lo que podés gastar. La plata sigue en las cuentas, rindiendo, hasta que pagues el resumen."
-                : "Lo que ves ahora en la app. Una compra con tarjeta no baja este número."}
+                : "Comparalo con lo que ves ahora en la app del banco."}
             </p>
+            <p className="mt-4 font-display text-4xl leading-none tracking-tight text-fg tabular-nums">
+              {amountOf(balances, editing.id) == null ? "Sin anotar" : money(amountOf(balances, editing.id) ?? 0, editing.kind === "usd" ? "USD" : "ARS")}
+            </p>
+            <p className="mt-1 text-xs text-faint">Lo que tenías anotado</p>
             <label className="mt-4 block text-sm font-medium text-fg" htmlFor="saldo-input">
-              Monto
+              Monto nuevo
             </label>
             <input
               id="saldo-input"
@@ -543,8 +560,36 @@ function Saldos({
   onPush: () => void;
   onEdit: (account: Account) => void;
 }) {
+  const heroRef = useRef<HTMLDivElement>(null);
+  const [stuck, setStuck] = useState(false);
+  const apartado = sheetBalance != null && plataEnCuentas != null ? plataEnCuentas - sheetBalance : null;
+
+  useEffect(() => {
+    const node = heroRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => setStuck(!entry.isIntersecting), { threshold: 0 });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <section>
+      <div
+        className={`fixed inset-x-0 top-0 z-20 border-b border-line bg-bg/95 backdrop-blur transition-transform duration-200 ${stuck ? "translate-y-0" : "pointer-events-none -translate-y-full"}`}
+      >
+        <div className="mx-auto flex max-w-lg items-baseline justify-between gap-3 px-4 py-3">
+          <div>
+            <p className="text-[11px] text-faint">Disponible</p>
+            <p className="font-display text-2xl leading-none tabular-nums text-fg">
+              {sheetBalance == null ? "—" : money(sheetBalance)}
+            </p>
+          </div>
+          <p className="text-right text-xs text-muted">
+            Apartado
+            <span className="mt-0.5 block text-sm tabular-nums text-fg">{apartado == null ? "—" : money(apartado)}</span>
+          </p>
+        </div>
+      </div>
       {snaps.length > 0 ? (
         <div className="mb-3 flex gap-2 overflow-x-auto">
           {snaps.map((snap) => (
@@ -559,15 +604,14 @@ function Saldos({
           ))}
         </div>
       ) : null}
-      <div className="rounded-xl bg-surface px-4 py-5">
+      <div ref={heroRef} className="rounded-xl bg-surface px-4 py-5">
         <p className="text-sm text-muted">Disponible para gastar</p>
         <p className="mt-1 font-display text-5xl leading-none tracking-tight text-fg tabular-nums">
           {sheetBalance == null ? "—" : money(sheetBalance)}
         </p>
-        <p className="mt-2 text-sm text-muted">
-          {sheetBalance == null
-            ? "Es el balance del mes. Tocá Traer para leerlo."
-            : "Es el balance del mes, después de los pagos que ya hiciste. La plata en las cuentas es más alta porque una parte queda guardada para la tarjeta."}
+        <p className="mt-3 flex items-baseline justify-between gap-3 text-sm">
+          <span className="text-muted">Apartado para la tarjeta</span>
+          <span className="font-medium tabular-nums text-fg">{apartado == null ? "—" : money(apartado)}</span>
         </p>
         <div className="mt-4 grid grid-cols-2 gap-2">
           <Stat label="Plata en cuentas" value={plataEnCuentas == null ? "—" : money(plataEnCuentas)} />
@@ -577,35 +621,38 @@ function Saldos({
           <p className="mt-2 text-xs text-faint">Faltan {cashTotal - cashFilled} cuentas.</p>
         ) : null}
         {usd != null ? <p className="mt-2 text-sm tabular-nums text-muted">Dólares {money(usd, "USD")}</p> : null}
+        {sheetBalance == null ? <p className="mt-3 text-xs text-faint">Es el balance del mes. Tocá Traer para leerlo.</p> : null}
       </div>
-      <CajaCharts accounts={chartAccounts} gastos={chartGastos} monthName={chartMonth ? monthLabel(chartMonth) : "del mes"} />
-      <div className="mt-4 grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          className="press inline-flex h-12 items-center justify-center gap-2 rounded-md border border-line text-sm font-medium text-fg disabled:opacity-50"
-          onClick={onPull}
-          disabled={busy != null}
-        >
-          <RefreshCw className="size-4" aria-hidden="true" />
-          {busy === "pull" ? "Trayendo…" : "Traer"}
-        </button>
-        <button
-          type="button"
-          className="press inline-flex h-12 items-center justify-center rounded-md bg-accent text-sm font-medium text-accent-fg disabled:opacity-50"
-          onClick={onPush}
-          disabled={busy != null}
-        >
-          {busy === "push" ? "Guardando…" : "Guardar saldos"}
-        </button>
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <p className="text-xs text-faint">
+          {lastPullAt ? relativeUpdate(lastPullAt) : "Todavía no trajiste el Sheet"}
+        </p>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className="press inline-flex h-10 items-center gap-1.5 rounded-md border border-line px-3 text-sm text-fg disabled:opacity-50"
+            onClick={onPull}
+            disabled={busy != null}
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            {busy === "pull" ? "Trayendo…" : "Traer"}
+          </button>
+          <button
+            type="button"
+            className="press inline-flex h-10 items-center rounded-md px-3 text-sm text-muted disabled:opacity-50"
+            onClick={onPush}
+            disabled={busy != null}
+          >
+            {busy === "push" ? "Guardando…" : "Guardar"}
+          </button>
+        </div>
       </div>
-      {notice ? <p className="mt-3 text-sm text-muted">{notice}</p> : null}
-      <p className="mt-2 text-xs text-faint">
-        {lastPullAt ? `Movimientos ${relativeUpdate(lastPullAt).toLowerCase()}` : "Todavía no trajiste movimientos"}
-      </p>
+      {notice ? <p className="mt-2 text-sm text-muted">{notice}</p> : null}
 
       <AccountGroup title="Cuentas" accounts={cash} balances={balances} currency="ARS" onEdit={onEdit} />
       <AccountGroup title="Dólares" accounts={dollars} balances={balances} currency="USD" onEdit={onEdit} />
       <CardSpend groups={cardGroups} month={balanceMonth} />
+      <CajaCharts accounts={chartAccounts} gastos={chartGastos} monthName={chartMonth ? monthLabel(chartMonth) : "del mes"} />
     </section>
   );
 }
@@ -679,13 +726,13 @@ function AccountGroup({
               <button
                 type="button"
                 onClick={() => onEdit(account)}
-                className="press flex min-h-14 w-full items-center justify-between gap-3 bg-surface px-4 py-3 text-left"
+                className="press flex min-h-16 w-full items-center justify-between gap-3 bg-surface px-4 py-3 text-left"
               >
                 <span>
                   <span className="block text-base text-fg">{account.name}</span>
                   <span className="block text-xs text-faint">{relativeUpdate(balances[account.id]?.updatedAt ?? null)}</span>
                 </span>
-                <span className={`text-base tabular-nums ${debt && known ? "text-bad" : "text-fg"}`}>
+                <span className={`text-lg tabular-nums ${debt && known ? "text-bad" : "text-fg"}`}>
                   {known ? money(amount, currency) : "Cargar"}
                 </span>
               </button>
