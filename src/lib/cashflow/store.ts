@@ -12,11 +12,13 @@ type CashState = {
   sheetLink: string;
   formLink: string;
   scriptUrl: string;
+  yieldTna: Record<string, number>;
   setBalance: (id: string, amount: number | null) => void;
   setMovements: (movements: Movement[], pulledAt: string) => void;
   setSheetLink: (sheetLink: string) => void;
   setFormLink: (formLink: string) => void;
   setScriptUrl: (scriptUrl: string) => void;
+  setYieldTna: (id: string, tna: number | null) => void;
   applySheet: (movements: Movement[], snapshots: MonthSnap[], pulledAt: string) => void;
   selectBalanceMonth: (key: string) => void;
   replaceSnapshot: (snap: MonthSnap) => void;
@@ -50,6 +52,7 @@ export const useCashStore = create<CashState>()(
       sheetLink: "",
       formLink: "",
       scriptUrl: "",
+      yieldTna: {},
       setBalance: (id, amount) =>
         set((state) => ({
           balances: {
@@ -61,6 +64,13 @@ export const useCashStore = create<CashState>()(
       setSheetLink: (sheetLink) => set({ sheetLink }),
       setFormLink: (formLink) => set({ formLink }),
       setScriptUrl: (scriptUrl) => set({ scriptUrl }),
+      setYieldTna: (id, tna) =>
+        set((state) => {
+          const yieldTna = { ...state.yieldTna };
+          if (tna == null) delete yieldTna[id];
+          else yieldTna[id] = tna;
+          return { yieldTna };
+        }),
       applySheet: (movements, snapshots, pulledAt) =>
         set((state) => {
           const balanceMonth = snapshots[0]?.key ?? null;

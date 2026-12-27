@@ -27,6 +27,7 @@ import {
   type MonthSnap,
 } from "@/lib/cashflow/sheet-public";
 import { useCashStore } from "@/lib/cashflow/store";
+import { DEFAULT_YIELDS, YIELD_AS_OF, YIELD_SOURCE, capFor, formatTna, monthlyYield } from "@/lib/cashflow/yields";
 
 type Tab = "saldos" | "gastos" | "mes";
 
@@ -49,6 +50,8 @@ export function CajaApp() {
   const setSheetLink = useCashStore((state) => state.setSheetLink);
   const setFormLink = useCashStore((state) => state.setFormLink);
   const setScriptUrl = useCashStore((state) => state.setScriptUrl);
+  const yieldTna = useCashStore((state) => state.yieldTna);
+  const setYieldTna = useCashStore((state) => state.setYieldTna);
   const applySheet = useCashStore((state) => state.applySheet);
   const selectBalanceMonth = useCashStore((state) => state.selectBalanceMonth);
   const replaceSnapshot = useCashStore((state) => state.replaceSnapshot);
@@ -56,6 +59,7 @@ export function CajaApp() {
   const [tab, setTab] = useState<Tab>("saldos");
   const [editing, setEditing] = useState<Account | null>(null);
   const [draft, setDraft] = useState("");
+  const [tnaDraft, setTnaDraft] = useState("");
   const [busy, setBusy] = useState<"pull" | "push" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [month, setMonth] = useState<string>("");
@@ -76,6 +80,23 @@ export function CajaApp() {
   );
   const cardTotal = cardGroups.reduce((sum, group) => sum + group.amount, 0);
   const formHref = formUrlFromLink(formLink);
+  const yieldRows: Record<string, { tna: number; monthly: number; estimated: boolean; capped: boolean }> = {};
+  let yieldMonth = 0;
+  for (const account of cash) {
+    const info = DEFAULT_YIELDS[account.id];
+    const amount = amountOf(balances, account.id);
+    if (!info || amount == null || amount <= 0) continue;
+    const tna = yieldTna[account.id] ?? info.tna;
+    const cap = capFor(account.id, tna, info);
+    const earned = monthlyYield(amount, tna, cap);
+    yieldRows[account.id] = {
+      tna,
+      monthly: earned.monthly,
+      estimated: info.estimated,
+      capped: cap != null && amount > cap,
+    };
+    yieldMonth += earned.monthly;
+  }
 
   const months = useMemo(() => {
     const keys = [...new Set(movements.map((movement) => monthKey(movement.at)))].sort().reverse();
@@ -104,7 +125,10 @@ export function CajaApp() {
     if (!editing) return;
     const current = amountOf(balances, editing.id);
     setDraft(current == null ? "" : String(current));
-  }, [editing, balances]);
+    const info = DEFAULT_YIELDS[editing.id];
+    const tna = yieldTna[editing.id] ?? info?.tna;
+    setTnaDraft(tna == null ? "" : String(tna));
+  }, [editing, balances, yieldTna]);
 
   async function onPull() {
     setBusy("pull");
@@ -192,6 +216,19 @@ export function CajaApp() {
       }
       setBalance(editing.id, value);
     }
+    const info = DEFAULT_YIELDS[editing.id];
+    if (info) {
+      const raw = tnaDraft.trim().replace(/\s/g, "").replace(",", ".");
+      if (!raw) setYieldTna(editing.id, null);
+      else {
+        const tna = Number(raw);
+        if (!Number.isFinite(tna) || tna < 0 || tna > 200) {
+          setNotice("La tasa tiene que ser un número entre 0 y 200.");
+          return;
+        }
+        setYieldTna(editing.id, tna);
+      }
+    }
     setEditing(null);
     setNotice("Saldo guardado en este teléfono.");
   }
@@ -237,6 +274,8 @@ export function CajaApp() {
           lastPullAt={lastPullAt}
           onPull={onPull}
           onPush={onPush}
+          yieldRows={yieldRows}
+          yieldMonth={yieldMonth}
         />
       ) : null}
 
@@ -316,6 +355,33 @@ export function CajaApp() {
               {amountOf(balances, editing.id) == null ? "Sin anotar" : money(amountOf(balances, editing.id) ?? 0, editing.kind === "usd" ? "USD" : "ARS")}
             </p>
             <p className="mt-1 text-xs text-faint">Lo que tenías anotado</p>
+            {DEFAULT_YIELDS[editing.id] ? (
+              <div className="mt-4">
+                <label className="block text-sm font-medium text-fg" htmlFor="tna-input">
+                  Tasa nominal anual
+                </label>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {DEFAULT_YIELDS[editing.id].presets.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={`press h-10 rounded-md px-3 text-sm tabular-nums ${tnaDraft === String(preset) ? "bg-accent text-accent-fg" : "border border-line text-muted"}`}
+                      onClick={() => setTnaDraft(String(preset))}
+                    >
+                      {formatTna(preset)}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  id="tna-input"
+                  inputMode="decimal"
+                  value={tnaDraft}
+                  onChange={(event) => setTnaDraft(event.target.value)}
+                  className="mt-2 h-12 w-full rounded-md border border-line bg-bg px-3 text-lg tabular-nums text-fg outline-none focus:ring-2 focus:ring-accent"
+                />
+                <p className="mt-2 text-xs text-faint">{DEFAULT_YIELDS[editing.id].note}</p>
+              </div>
+            ) : null}
             <label className="mt-4 block text-sm font-medium text-fg" htmlFor="saldo-input">
               Monto nuevo
             </label>
@@ -536,6 +602,8 @@ function Saldos({
   onPull,
   onPush,
   onEdit,
+  yieldRows,
+  yieldMonth,
 }: {
   cash: Account[];
   dollars: Account[];
@@ -559,6 +627,8 @@ function Saldos({
   onPull: () => void;
   onPush: () => void;
   onEdit: (account: Account) => void;
+  yieldRows: Record<string, { tna: number; monthly: number; estimated: boolean; capped: boolean }>;
+  yieldMonth: number;
 }) {
   const heroRef = useRef<HTMLDivElement>(null);
   const [stuck, setStuck] = useState(false);
@@ -648,8 +718,17 @@ function Saldos({
         </div>
       </div>
       {notice ? <p className="mt-2 text-sm text-muted">{notice}</p> : null}
+      {yieldMonth > 0 ? (
+        <p className="mt-4 text-sm text-muted">
+          Con estas tasas, el cash rinde unos <span className="tabular-nums text-fg">{money(yieldMonth)}</span> por mes.{" "}
+          <a className="underline" href={YIELD_SOURCE} target="_blank" rel="noreferrer">
+            Compara Tasas
+          </a>
+          , {YIELD_AS_OF.slice(8)}/{YIELD_AS_OF.slice(5, 7)}. Tocá una cuenta para cambiar la tasa.
+        </p>
+      ) : null}
 
-      <AccountGroup title="Cuentas" accounts={cash} balances={balances} currency="ARS" onEdit={onEdit} />
+      <AccountGroup title="Cuentas" accounts={cash} balances={balances} currency="ARS" onEdit={onEdit} yields={yieldRows} />
       <AccountGroup title="Dólares" accounts={dollars} balances={balances} currency="USD" onEdit={onEdit} />
       <CardSpend groups={cardGroups} month={balanceMonth} />
       <CajaCharts accounts={chartAccounts} gastos={chartGastos} monthName={chartMonth ? monthLabel(chartMonth) : "del mes"} />
@@ -706,6 +785,7 @@ function AccountGroup({
   currency,
   onEdit,
   debt,
+  yields,
 }: {
   title: string;
   accounts: Account[];
@@ -713,6 +793,7 @@ function AccountGroup({
   currency: "ARS" | "USD";
   onEdit: (account: Account) => void;
   debt?: boolean;
+  yields?: Record<string, { tna: number; monthly: number; estimated: boolean; capped: boolean }>;
 }) {
   return (
     <section className="mt-6">
@@ -721,6 +802,7 @@ function AccountGroup({
         {accounts.map((account) => {
           const amount = balances[account.id]?.amount;
           const known = typeof amount === "number";
+          const earned = yields?.[account.id];
           return (
             <li key={account.id} className="border-b border-line last:border-b-0">
               <button
@@ -731,6 +813,13 @@ function AccountGroup({
                 <span>
                   <span className="block text-base text-fg">{account.name}</span>
                   <span className="block text-xs text-faint">{relativeUpdate(balances[account.id]?.updatedAt ?? null)}</span>
+                  {earned ? (
+                    <span className="block text-xs text-good">
+                      {formatTna(earned.tna)}
+                      {earned.estimated ? " est." : ""} · ~{money(earned.monthly)}/mes
+                      {earned.capped ? " · tope" : ""}
+                    </span>
+                  ) : null}
                 </span>
                 <span className={`text-lg tabular-nums ${debt && known ? "text-bad" : "text-fg"}`}>
                   {known ? money(amount, currency) : "Cargar"}
