@@ -27,13 +27,46 @@ import {
   type MonthSnap,
 } from "@/lib/cashflow/sheet-public";
 import { useCashStore } from "@/lib/cashflow/store";
-import { DEFAULT_YIELDS, YIELD_AS_OF, YIELD_SOURCE, capFor, formatTna, monthlyYield } from "@/lib/cashflow/yields";
+import { DEFAULT_YIELDS, capFor, formatTna, monthlyYield } from "@/lib/cashflow/yields";
 
 type Tab = "saldos" | "gastos" | "mes";
 
 function amountOf(balances: Record<string, { amount: number | null }>, id: string): number | null {
   const value = balances[id]?.amount;
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function SettleNumber({ value }: { value: number | null }) {
+  const [shown, setShown] = useState(value);
+  const fromRef = useRef(value);
+
+  useEffect(() => {
+    if (value == null) {
+      setShown(null);
+      fromRef.current = null;
+      return;
+    }
+    const from = fromRef.current;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (from == null || reduce || from === value) {
+      setShown(value);
+      fromRef.current = value;
+      return;
+    }
+    const start = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / 320);
+      const eased = 1 - (1 - t) ** 3;
+      setShown(from + (value - from) * eased);
+      if (t < 1) frame = requestAnimationFrame(tick);
+      else fromRef.current = value;
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+
+  return <>{shown == null ? "—" : money(Math.round(shown))}</>;
 }
 
 export function CajaApp() {
@@ -64,6 +97,7 @@ export function CajaApp() {
   const [notice, setNotice] = useState<string | null>(null);
   const [month, setMonth] = useState<string>("");
   const [configOpen, setConfigOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
 
   const cash = ACCOUNTS.filter((account) => account.kind === "cash");
   const dollars = ACCOUNTS.filter((account) => account.kind === "usd");
@@ -203,6 +237,15 @@ export function CajaApp() {
     }
   }
 
+  function closeEditor() {
+    if (!editing || closing) return;
+    setClosing(true);
+    window.setTimeout(() => {
+      setEditing(null);
+      setClosing(false);
+    }, 220);
+  }
+
   function saveDraft() {
     if (!editing) return;
     const trimmed = draft.trim().replace(/\s/g, "").replace(",", ".");
@@ -229,8 +272,8 @@ export function CajaApp() {
         setYieldTna(editing.id, tna);
       }
     }
-    setEditing(null);
     setNotice("Saldo guardado en este teléfono.");
+    closeEditor();
   }
 
   return (
@@ -335,11 +378,15 @@ export function CajaApp() {
       </nav>
 
       {editing ? (
-        <div className="fixed inset-0 z-20 flex items-end bg-bg/80" role="presentation" onClick={() => setEditing(null)}>
+        <div
+          className={`fixed inset-0 z-20 flex items-end bg-bg/80 ${closing ? "scrim-out" : ""}`}
+          role="presentation"
+          onClick={closeEditor}
+        >
           <div
             role="dialog"
             aria-labelledby="saldo-title"
-            className="panel-in w-full rounded-t-xl border border-line bg-surface px-4 pt-4 pb-8"
+            className={`${closing ? "panel-out" : "panel-in"} w-full rounded-t-xl border border-line bg-surface px-4 pt-4 pb-8`}
             onClick={(event) => event.stopPropagation()}
           >
             <p className="text-sm text-muted">{editing.kind === "card" ? "Deuda en la tarjeta" : "Saldo real"}</p>
@@ -354,7 +401,9 @@ export function CajaApp() {
             <p className="mt-4 font-display text-4xl leading-none tracking-tight text-fg tabular-nums">
               {amountOf(balances, editing.id) == null ? "Sin anotar" : money(amountOf(balances, editing.id) ?? 0, editing.kind === "usd" ? "USD" : "ARS")}
             </p>
-            <p className="mt-1 text-xs text-faint">Lo que tenías anotado</p>
+            <p className="mt-1 text-xs text-faint">
+              Lo que tenías anotado · {relativeUpdate(balances[editing.id]?.updatedAt ?? null).toLowerCase()}
+            </p>
             {DEFAULT_YIELDS[editing.id] ? (
               <div className="mt-4">
                 <label className="block text-sm font-medium text-fg" htmlFor="tna-input">
@@ -400,7 +449,7 @@ export function CajaApp() {
                 className="press h-12 rounded-md border border-line text-sm font-medium text-fg"
                 onClick={() => {
                   setBalance(editing.id, null);
-                  setEditing(null);
+                  closeEditor();
                 }}
               >
                 Borrar
@@ -651,7 +700,7 @@ function Saldos({
           <div>
             <p className="text-[11px] text-faint">Disponible</p>
             <p className="font-display text-2xl leading-none tabular-nums text-fg">
-              {sheetBalance == null ? "—" : money(sheetBalance)}
+              <SettleNumber value={sheetBalance} />
             </p>
           </div>
           <p className="text-right text-xs text-muted">
@@ -677,7 +726,7 @@ function Saldos({
       <div ref={heroRef} className="rounded-xl bg-surface px-4 py-5">
         <p className="text-sm text-muted">Disponible para gastar</p>
         <p className="mt-1 font-display text-5xl leading-none tracking-tight text-fg tabular-nums">
-          {sheetBalance == null ? "—" : money(sheetBalance)}
+          <SettleNumber value={sheetBalance} />
         </p>
         <p className="mt-3 flex items-baseline justify-between gap-3 text-sm">
           <span className="text-muted">Apartado para la tarjeta</span>
@@ -693,45 +742,44 @@ function Saldos({
         {usd != null ? <p className="mt-2 text-sm tabular-nums text-muted">Dólares {money(usd, "USD")}</p> : null}
         {sheetBalance == null ? <p className="mt-3 text-xs text-faint">Es el balance del mes. Tocá Traer para leerlo.</p> : null}
       </div>
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <p className="text-xs text-faint">
-          {lastPullAt ? relativeUpdate(lastPullAt) : "Todavía no trajiste el Sheet"}
-        </p>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            className="press inline-flex h-10 items-center gap-1.5 rounded-md border border-line px-3 text-sm text-fg disabled:opacity-50"
-            onClick={onPull}
-            disabled={busy != null}
-          >
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            {busy === "pull" ? "Trayendo…" : "Traer"}
-          </button>
-          <button
-            type="button"
-            className="press inline-flex h-10 items-center rounded-md px-3 text-sm text-muted disabled:opacity-50"
-            onClick={onPush}
-            disabled={busy != null}
-          >
-            {busy === "push" ? "Guardando…" : "Guardar"}
-          </button>
-        </div>
+      <div className="mt-3 flex justify-end gap-2">
+        <button
+          type="button"
+          className="press inline-flex h-10 items-center gap-1.5 rounded-md border border-line px-3 text-sm text-fg disabled:opacity-50"
+          onClick={onPull}
+          disabled={busy != null}
+        >
+          <RefreshCw className="size-3.5" aria-hidden="true" />
+          {busy === "pull" ? "Trayendo…" : "Traer"}
+        </button>
+        <button
+          type="button"
+          className="press inline-flex h-10 items-center rounded-md px-3 text-sm text-muted disabled:opacity-50"
+          onClick={onPush}
+          disabled={busy != null}
+        >
+          {busy === "push" ? "Guardando…" : "Guardar"}
+        </button>
       </div>
       {notice ? <p className="mt-2 text-sm text-muted">{notice}</p> : null}
-      {yieldMonth > 0 ? (
-        <p className="mt-4 text-sm text-muted">
-          Con estas tasas, el cash rinde unos <span className="tabular-nums text-fg">{money(yieldMonth)}</span> por mes.{" "}
-          <a className="underline" href={YIELD_SOURCE} target="_blank" rel="noreferrer">
-            Compara Tasas
-          </a>
-          , {YIELD_AS_OF.slice(8)}/{YIELD_AS_OF.slice(5, 7)}. Tocá una cuenta para cambiar la tasa.
-        </p>
-      ) : null}
 
       <AccountGroup title="Cuentas" accounts={cash} balances={balances} currency="ARS" onEdit={onEdit} yields={yieldRows} />
       <AccountGroup title="Dólares" accounts={dollars} balances={balances} currency="USD" onEdit={onEdit} />
       <CardSpend groups={cardGroups} month={balanceMonth} />
-      <CajaCharts accounts={chartAccounts} gastos={chartGastos} monthName={chartMonth ? monthLabel(chartMonth) : "del mes"} />
+      <p className="mt-6 text-xs text-faint">
+        {lastPullAt ? `Última lectura ${relativeUpdate(lastPullAt).toLowerCase()}` : "Todavía no trajiste el Sheet"}
+        {yieldMonth > 0 ? (
+          <>
+            {" · rinde unos "}
+            <span className="tabular-nums text-muted">{money(yieldMonth)}</span>
+            {" por mes"}
+          </>
+        ) : null}
+      </p>
+      <details className="mt-3">
+        <summary className="press flex h-11 cursor-pointer items-center text-sm text-muted">Ver mapa</summary>
+        <CajaCharts accounts={chartAccounts} gastos={chartGastos} monthName={chartMonth ? monthLabel(chartMonth) : "del mes"} />
+      </details>
     </section>
   );
 }
@@ -808,20 +856,19 @@ function AccountGroup({
               <button
                 type="button"
                 onClick={() => onEdit(account)}
-                className="press flex min-h-16 w-full items-center justify-between gap-3 bg-surface px-4 py-3 text-left"
+                className="press flex min-h-[4.75rem] w-full items-center justify-between gap-3 bg-surface px-4 py-3.5 text-left"
               >
                 <span>
                   <span className="block text-base text-fg">{account.name}</span>
-                  <span className="block text-xs text-faint">{relativeUpdate(balances[account.id]?.updatedAt ?? null)}</span>
                   {earned ? (
-                    <span className="block text-xs text-good">
+                    <span className="block text-xs text-muted">
                       {formatTna(earned.tna)}
                       {earned.estimated ? " est." : ""} · ~{money(earned.monthly)}/mes
                       {earned.capped ? " · tope" : ""}
                     </span>
                   ) : null}
                 </span>
-                <span className={`text-lg tabular-nums ${debt && known ? "text-bad" : "text-fg"}`}>
+                <span className={`text-xl font-medium tabular-nums ${debt && known ? "text-bad" : "text-fg"}`}>
                   {known ? money(amount, currency) : "Cargar"}
                 </span>
               </button>
