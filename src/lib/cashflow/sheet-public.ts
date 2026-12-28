@@ -262,23 +262,34 @@ export const SHEET_LABELS: Record<string, string> = {
 
 export const SAVE_SCRIPT = `function doGet(e) {
   var cb = e.parameter.callback || "cb";
-  var out = { ok: false, skipped: [] };
+  var out = { ok: false, written: 0, skipped: [], missing: [] };
+  function norm(value) {
+    return String(value || "").trim().toLowerCase()
+      .replace(/á/g, "a").replace(/é/g, "e").replace(/í/g, "i").replace(/ó/g, "o").replace(/ú/g, "u");
+  }
   try {
     var body = JSON.parse(e.parameter.data);
     var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(body.tab);
     if (!sheet) throw new Error("No está la pestaña " + body.tab);
-    var range = sheet.getRange("H16:I27");
+    var range = sheet.getRange("H14:I40");
     var names = range.getValues();
     var formulas = range.getFormulas();
     (body.rows || []).forEach(function (row) {
-      var wanted = String(row.name || "").trim().toLowerCase();
+      var wanted = norm(row.name);
+      var found = false;
       for (var i = 0; i < names.length; i++) {
-        if (String(names[i][0] || "").trim().toLowerCase() !== wanted) continue;
+        if (norm(names[i][0]) !== wanted) continue;
+        found = true;
         if (formulas[i][1]) out.skipped.push(String(names[i][0]));
-        else range.getCell(i + 1, 2).setValue(row.amount);
+        else {
+          range.getCell(i + 1, 2).setValue(row.amount);
+          out.written += 1;
+        }
       }
+      if (!found) out.missing.push(row.name);
     });
-    out.ok = true;
+    out.ok = out.written > 0;
+    if (!out.ok && !out.error) out.error = "No escribí ninguna celda en " + body.tab + ".";
   } catch (err) {
     out.error = String(err);
   }
@@ -309,10 +320,10 @@ export function pushSaldos(
   scriptUrl: string,
   tab: string,
   rows: { name: string; amount: number }[],
-): Promise<{ ok: boolean; skipped: string[]; error?: string }> {
+): Promise<{ ok: boolean; written?: number; skipped: string[]; missing: string[]; error?: string }> {
   return new Promise((resolve, reject) => {
     const callback = `cajaPush_${Math.random().toString(36).slice(2)}`;
-    const host = window as unknown as Record<string, (data: { ok?: boolean; skipped?: string[]; error?: string }) => void>;
+    const host = window as unknown as Record<string, (data: { ok?: boolean; written?: number; skipped?: string[]; missing?: string[]; error?: string }) => void>;
     const script = document.createElement("script");
     const timeout = window.setTimeout(() => {
       cleanup();
@@ -327,7 +338,13 @@ export function pushSaldos(
 
     host[callback] = (data) => {
       cleanup();
-      resolve({ ok: Boolean(data?.ok), skipped: data?.skipped ?? [], error: data?.error });
+      resolve({
+        ok: Boolean(data?.ok),
+        written: typeof data?.written === "number" ? data.written : undefined,
+        skipped: data?.skipped ?? [],
+        missing: data?.missing ?? [],
+        error: data?.error,
+      });
     };
     script.onerror = () => {
       cleanup();

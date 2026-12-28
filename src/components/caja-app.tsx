@@ -220,8 +220,13 @@ export function CajaApp() {
     try {
       const id = spreadsheetIdFromLink(sheetLink);
       const result = await pushSaldos(endpoint, snap.tab, rows);
-      if (!result.ok) {
-        setNotice(result.error || "El script no pudo escribir.");
+      if (result.written == null) {
+        setNotice("El script publicado no dice cuántas celdas escribió. En Apps Script pegá el script nuevo y actualizá la implementación: lápiz, versión nueva. Guardar el código no alcanza.");
+        return;
+      }
+      if (!result.ok || result.written === 0) {
+        const missing = result.missing.length ? ` No encontré ${result.missing.join(", ")}.` : "";
+        setNotice((result.error || "No escribí ninguna celda.") + missing);
         return;
       }
       if (id) {
@@ -229,7 +234,8 @@ export function CajaApp() {
         if (fresh) replaceSnapshot(fresh);
       }
       const skipped = result.skipped.length ? ` Dejé la fórmula de ${result.skipped.join(", ")}.` : "";
-      setNotice(`Guardé los saldos en ${snap.tab}.${skipped} Plata actual se recalcula en el Sheet.`);
+      const missing = result.missing.length ? ` No encontré ${result.missing.join(", ")}.` : "";
+      setNotice(`Escribí ${result.written} saldos en ${snap.tab}.${skipped}${missing} Plata actual se recalcula en el Sheet.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "No pude guardar en el Sheet.");
     } finally {
@@ -478,14 +484,11 @@ export function CajaApp() {
               sheetLink={sheetLink}
               formLink={formLink}
               scriptUrl={scriptUrl}
-              busy={busy}
               notice={notice}
               lastPullAt={lastPullAt}
               onSheetLink={setSheetLink}
               onFormLink={setFormLink}
               onScriptUrl={setScriptUrl}
-              onPull={onPull}
-              onPush={onPush}
             />
           </div>
         </div>
@@ -498,26 +501,20 @@ function SheetLink({
   sheetLink,
   formLink,
   scriptUrl,
-  busy,
   notice,
   lastPullAt,
   onSheetLink,
   onFormLink,
   onScriptUrl,
-  onPull,
-  onPush,
 }: {
   sheetLink: string;
   formLink: string;
   scriptUrl: string;
-  busy: "pull" | "push" | null;
   notice: string | null;
   lastPullAt: string | null;
   onSheetLink: (value: string) => void;
   onFormLink: (value: string) => void;
   onScriptUrl: (value: string) => void;
-  onPull: () => void;
-  onPush: () => void;
 }) {
   return (
     <div className="mt-4 rounded-xl border border-line bg-surface px-4 py-4">
@@ -535,34 +532,15 @@ function SheetLink({
         placeholder="https://docs.google.com/spreadsheets/d/…"
         className="mt-2 h-12 w-full rounded-md border border-line bg-bg px-3 text-sm text-fg outline-none focus:ring-2 focus:ring-accent"
       />
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          className="press inline-flex h-12 items-center justify-center gap-2 rounded-md border border-line text-sm font-medium text-fg disabled:opacity-50"
-          onClick={onPull}
-          disabled={busy != null}
-        >
-          <RefreshCw className="size-4" aria-hidden="true" />
-          {busy === "pull" ? "Trayendo…" : "Traer"}
-        </button>
-        <button
-          type="button"
-          className="press inline-flex h-12 items-center justify-center rounded-md bg-accent text-sm font-medium text-accent-fg disabled:opacity-50"
-          onClick={onPush}
-          disabled={busy != null}
-        >
-          {busy === "push" ? "Guardando…" : "Guardar saldos"}
-        </button>
-      </div>
       <p className="mt-3 text-xs text-faint">
-        Traer lee gastos y saldos. Guardar escribe en la pestaña del mes que estás viendo. Plata actual y Diferencia no se tocan: se recalculan.
+        Traer y Al Sheet están en la pantalla de saldos. Al Sheet escribe los saldos de este teléfono en la pestaña del mes que estás viendo.
       </p>
-      <details className="mt-3">
+      <details className="mt-3" open>
         <summary className="cursor-pointer text-sm font-medium text-fg">URL para poder guardar</summary>
         <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-faint">
-          <li>En el Sheet: Extensiones, Apps Script. Borrá lo que haya y pegá el script.</li>
-          <li>Implementar, Nueva implementación, Aplicación web. Ejecutar como vos. Quién tiene acceso: Cualquier persona.</li>
-          <li>Copiá la URL que termina en /exec y pegala acá. Queda solo en este teléfono.</li>
+          <li>En el Sheet: Extensiones, Apps Script. Borrá lo que haya y pegá este script.</li>
+          <li>Implementar, Administrar implementaciones, el lápiz, Versión: Nueva versión, Implementar. Guardar el código no actualiza la URL.</li>
+          <li>Ejecutar como vos. Quién tiene acceso: Cualquier persona. Copiá la URL que termina en /exec.</li>
         </ol>
         <textarea
           readOnly
@@ -758,7 +736,7 @@ function Saldos({
           onClick={onPush}
           disabled={busy != null}
         >
-          {busy === "push" ? "Guardando…" : "Guardar"}
+          {busy === "push" ? "Guardando…" : "Al Sheet"}
         </button>
       </div>
       {notice ? <p className="mt-2 text-sm text-muted">{notice}</p> : null}
