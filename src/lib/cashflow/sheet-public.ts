@@ -206,7 +206,7 @@ function loadGviz(spreadsheetId: string, sheet: string, range: string, withLabel
       resolve(null);
     };
     const tqx = encodeURIComponent(`out:json;responseHandler:${callback}`);
-    script.src = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=${tqx}&sheet=${encodeURIComponent(sheet)}&headers=${withLabels ? 1 : 0}&range=${encodeURIComponent(range)}`;
+    script.src = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=${tqx}&sheet=${encodeURIComponent(sheet)}&headers=${withLabels ? 1 : 0}&range=${encodeURIComponent(range)}&t=${Date.now()}`;
     document.head.appendChild(script);
   });
 }
@@ -262,7 +262,7 @@ export const SHEET_LABELS: Record<string, string> = {
 
 export const SAVE_SCRIPT = `function doGet(e) {
   var cb = e.parameter.callback || "cb";
-  var out = { ok: false, written: 0, skipped: [], missing: [] };
+  var out = { ok: false, written: 0, skipped: [], missing: [], cells: [] };
   function norm(value) {
     return String(value || "").trim().toLowerCase()
       .replace(/á/g, "a").replace(/é/g, "e").replace(/í/g, "i").replace(/ó/g, "o").replace(/ú/g, "u");
@@ -273,23 +273,22 @@ export const SAVE_SCRIPT = `function doGet(e) {
     if (!sheet) throw new Error("No está la pestaña " + body.tab);
     var range = sheet.getRange("H14:I40");
     var names = range.getValues();
-    var formulas = range.getFormulas();
     (body.rows || []).forEach(function (row) {
       var wanted = norm(row.name);
       var found = false;
       for (var i = 0; i < names.length; i++) {
         if (norm(names[i][0]) !== wanted) continue;
         found = true;
-        if (formulas[i][1]) out.skipped.push(String(names[i][0]));
-        else {
-          range.getCell(i + 1, 2).setValue(row.amount);
-          out.written += 1;
-        }
+        range.getCell(i + 1, 2).setValue(row.amount);
+        out.written += 1;
+        out.cells.push(String(names[i][0]) + " " + row.amount);
       }
       if (!found) out.missing.push(row.name);
     });
     out.ok = out.written > 0;
     if (!out.ok && !out.error) out.error = "No escribí ninguna celda en " + body.tab + ".";
+    SpreadsheetApp.flush();
+    out.file = SpreadsheetApp.getActiveSpreadsheet().getName();
   } catch (err) {
     out.error = String(err);
   }
@@ -320,10 +319,10 @@ export function pushSaldos(
   scriptUrl: string,
   tab: string,
   rows: { name: string; amount: number }[],
-): Promise<{ ok: boolean; written?: number; skipped: string[]; missing: string[]; error?: string }> {
+): Promise<{ ok: boolean; written?: number; skipped: string[]; missing: string[]; cells: string[]; file?: string; error?: string }> {
   return new Promise((resolve, reject) => {
     const callback = `cajaPush_${Math.random().toString(36).slice(2)}`;
-    const host = window as unknown as Record<string, (data: { ok?: boolean; written?: number; skipped?: string[]; missing?: string[]; error?: string }) => void>;
+    const host = window as unknown as Record<string, (data: { ok?: boolean; written?: number; skipped?: string[]; missing?: string[]; cells?: string[]; file?: string; error?: string }) => void>;
     const script = document.createElement("script");
     const timeout = window.setTimeout(() => {
       cleanup();
@@ -343,6 +342,8 @@ export function pushSaldos(
         written: typeof data?.written === "number" ? data.written : undefined,
         skipped: data?.skipped ?? [],
         missing: data?.missing ?? [],
+        cells: data?.cells ?? [],
+        file: data?.file,
         error: data?.error,
       });
     };

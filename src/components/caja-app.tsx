@@ -17,7 +17,6 @@ import {
 import { CajaCharts } from "@/components/caja-charts";
 import {
   formUrlFromLink,
-  loadBalance,
   loadWorkbook,
   pushSaldos,
   SAVE_SCRIPT,
@@ -218,7 +217,6 @@ export function CajaApp() {
     setBusy("push");
     setNotice(null);
     try {
-      const id = spreadsheetIdFromLink(sheetLink);
       const result = await pushSaldos(endpoint, snap.tab, rows);
       if (result.written == null) {
         setNotice("El script publicado no dice cuántas celdas escribió. En Apps Script pegá el script nuevo y actualizá la implementación: lápiz, versión nueva. Guardar el código no alcanza.");
@@ -229,13 +227,22 @@ export function CajaApp() {
         setNotice((result.error || "No escribí ninguna celda.") + missing);
         return;
       }
-      if (id) {
-        const fresh = await loadBalance(id, snap.tab, snap.key);
-        if (fresh) replaceSnapshot(fresh);
+      const skipped = new Set(result.skipped.map((name) => name.trim().toLowerCase()));
+      const missing = new Set(result.missing.map((name) => name.trim().toLowerCase()));
+      const amounts = { ...snap.amounts };
+      for (const [accountId, name] of Object.entries(SHEET_LABELS)) {
+        const row = rows.find((item) => item.name === name);
+        if (!row) continue;
+        const key = name.trim().toLowerCase();
+        if (skipped.has(key) || missing.has(key)) continue;
+        amounts[accountId] = row.amount;
       }
-      const skipped = result.skipped.length ? ` Dejé la fórmula de ${result.skipped.join(", ")}.` : "";
-      const missing = result.missing.length ? ` No encontré ${result.missing.join(", ")}.` : "";
-      setNotice(`Escribí ${result.written} saldos en ${snap.tab}.${skipped}${missing} Plata actual se recalcula en el Sheet.`);
+      const plataActual = Object.values(amounts).reduce((sum, amount) => sum + amount, 0);
+      const diferencia = snap.balance == null ? snap.diferencia : plataActual - snap.balance;
+      replaceSnapshot({ ...snap, amounts, plataActual, diferencia });
+      const where = result.file ? ` en ${result.file}` : "";
+      const detail = result.cells.length ? ` ${result.cells.slice(0, 4).join(", ")}.` : "";
+      setNotice(`Escribí ${result.written} saldos en la pestaña ${snap.tab}${where}.${detail} No releo el Sheet: lo que ves es lo que quedó anotado.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "No pude guardar en el Sheet.");
     } finally {
